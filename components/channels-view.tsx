@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpDown, LayersIcon, ListFilter, RotateCw, SearchIcon } from "lucide-react";
 
@@ -256,8 +256,16 @@ export function ChannelsView({
         <p className="text-muted-foreground">No channels match your filters.</p>
       ) : view === "grid" ? (
         <div className="grid grid-cols-2 gap-4 md:flex md:flex-col md:space-y-4 md:gap-0">
+          {/* A boundary per card: cards fetched as the window grows arrive
+              from the server action with their previews still streaming, and
+              without one the nearest boundary is the route's loading.tsx,
+              which swaps the whole profile for its skeleton until they land. */}
           {shown.map((channel) => (
-            <div key={channel.id}>{cards.get(channel.id) ?? <CardPlaceholder />}</div>
+            <div key={channel.id}>
+              <Suspense fallback={<CardPlaceholder />}>
+                {cards.get(channel.id) ?? <CardPlaceholder />}
+              </Suspense>
+            </div>
           ))}
         </div>
       ) : (

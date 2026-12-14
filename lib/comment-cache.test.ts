@@ -97,6 +97,47 @@ test("concurrent fetches for one block share a single request", async () => {
   expect(await mount).toEqual([comment(1)]);
 });
 
+test("a request waiting on its schedule is already shared", async () => {
+  let start!: () => void;
+  const cache = createCommentCache({
+    schedule: () => new Promise<void>((resolve) => (start = resolve)),
+  });
+  const { calls, resolvers, fetcher } = deferred();
+
+  // The neighbour warm and the panel mount ask in the same task, before the
+  // scheduled start: one request, not two, and nothing sent yet.
+  const warm = cache.fetch(7, fetcher);
+  const mount = cache.fetch(7, fetcher);
+  expect(calls).toEqual([]);
+
+  start();
+  await Promise.resolve();
+  expect(calls).toEqual([7]);
+
+  resolvers[0]([comment(1)]);
+  expect(await warm).toEqual([comment(1)]);
+  expect(await mount).toEqual([comment(1)]);
+});
+
+test("a request that never settles stops being shared after its window", async () => {
+  const time = clock();
+  const cache = createCommentCache({ inFlightMs: 10_000, now: time.now });
+  let attempts = 0;
+  // The first request is dropped and never settles; the second answers.
+  const fetcher = () =>
+    ++attempts === 1 ? new Promise<Comment[]>(() => {}) : Promise.resolve([comment(1)]);
+
+  void cache.fetch(7, fetcher);
+  time.advance(9_999);
+  void cache.fetch(7, fetcher);
+  expect(attempts).toBe(1);
+
+  time.advance(1);
+  expect(await cache.fetch(7, fetcher)).toEqual([comment(1)]);
+  expect(attempts).toBe(2);
+  expect(cache.peek(7)).toEqual([comment(1)]);
+});
+
 test("different blocks fetch independently", async () => {
   const cache = createCommentCache();
   const { calls, resolvers, fetcher } = deferred();

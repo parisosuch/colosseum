@@ -270,25 +270,32 @@ test("a thread on an element inside a frame follows the frame", async () => {
   expect(await threadRow(thread.id)).toMatchObject({ x: 311, y: 121 });
 });
 
-test("a pinned thread turns with its element, and frees where the turned pin was", async () => {
+// The server refuses an edit that sets a non-zero rotation, but a doc stored
+// before it did may hold one, and anchoring still follows it.
+async function storeElements(elements: Record<string, Record<string, unknown>>) {
+  const doc = new Y.Doc();
+  for (const [id, fields] of Object.entries(elements)) addElement(doc, id, fields);
+  await db
+    .insert(channelCanvas)
+    .values({ channel_id: channelId, doc: Y.encodeStateAsUpdate(doc), has_elements: true });
+}
+
+test("a thread on a turned element frees where the turned pin was", async () => {
+  await storeElements({ card: { type: "rect", x: 100, y: 100, w: 100, h: 50, rotation: 90 } });
   const editor = connect("write");
   const viewer = connect("read");
   await Promise.all([synced(editor.provider), synced(viewer.provider)]);
-  addElement(editor.doc, "card", { type: "rect", x: 100, y: 100, w: 100, h: 50, rotation: 0 });
-  await waitFor(() => elementsOf(viewer.doc).has("card"), "the card on the viewer");
 
-  // On the card's top-left corner.
+  // On the card's top-left corner, which a quarter turn clockwise about the
+  // centre (150, 125) takes to (175, 75).
   const thread = await startCanvasThread({
     channelId,
     userId: USERS.bob.id,
-    anchor: { elementId: "card", offsetX: 0, offsetY: 0, x: 100, y: 100 },
+    anchor: { elementId: "card", offsetX: 0, offsetY: 0, x: 175, y: 75 },
     body: "Top left.",
   });
   await waitFor(() => viewer.events.some((e) => e.type === "thread.created"), "thread.created");
 
-  // A quarter turn clockwise about the centre (150, 125) takes the top-left
-  // corner to (175, 75). The rotation alone is the change the room sees.
-  elementsOf(editor.doc).get("card")!.set("rotation", 90);
   elementsOf(editor.doc).delete("card");
   await waitFor(async () => (await threadRow(thread.id)).element_id === null, "the thread freed");
   const row = await threadRow(thread.id);
@@ -298,27 +305,37 @@ test("a pinned thread turns with its element, and frees where the turned pin was
   expect(row).toMatchObject({ offset_x: 0, offset_y: 0, last_element_id: "card" });
 });
 
+test("a refused turn leaves the thread where everyone sees the element", async () => {
+  const editor = connect("write");
+  const other = connect("write");
+  await Promise.all([synced(editor.provider), synced(other.provider)]);
+  addElement(editor.doc, "card", { type: "rect", x: 100, y: 100, w: 100, h: 50, rotation: 0 });
+  await waitFor(() => elementsOf(other.doc).has("card"), "the card on the other editor");
+  const thread = await startCanvasThread({
+    channelId,
+    userId: USERS.bob.id,
+    anchor: { elementId: "card", offsetX: 0, offsetY: 0, x: 100, y: 100 },
+    body: "Top left.",
+  });
+  await waitFor(() => other.events.some((e) => e.type === "thread.created"), "thread.created");
+
+  elementsOf(editor.doc).get("card")!.set("rotation", 90);
+  await waitFor(
+    () => editor.events.some((e) => (e as { type: string }).type === "edit.refused"),
+    "the refusal",
+  );
+  elementsOf(other.doc).delete("card");
+  await waitFor(async () => (await threadRow(thread.id)).element_id === null, "the thread freed");
+  expect(await threadRow(thread.id)).toMatchObject({ x: 100, y: 100 });
+});
+
 test("a thread in a rotated frame frees where the frame and the element turned it", async () => {
+  await storeElements({
+    frame: { type: "frame", x: 100, y: 200, w: 400, h: 400, rotation: 90, parentId: null },
+    card: { type: "rect", x: 10, y: 20, w: 40, h: 40, rotation: -90, parentId: "frame" },
+  });
   const editor = connect("write");
   await synced(editor.provider);
-  addElement(editor.doc, "frame", {
-    type: "frame",
-    x: 100,
-    y: 200,
-    w: 400,
-    h: 400,
-    rotation: 90,
-    parentId: null,
-  });
-  addElement(editor.doc, "card", {
-    type: "rect",
-    x: 10,
-    y: 20,
-    w: 40,
-    h: 40,
-    rotation: -90,
-    parentId: "frame",
-  });
   const thread = await startCanvasThread({
     channelId,
     userId: USERS.alice.id,

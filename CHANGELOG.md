@@ -4,6 +4,29 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.1] - 2026-12-14
+
+### Security
+
+- Link previews, image and file imports, and page screenshots refuse URLs that
+  point at private or internal network addresses, including ones reached
+  through a redirect or a hostname that resolves to one. Screenshots route
+  every request the page makes through the same check.
+
+### Fixed
+
+- Scrolling Explore no longer makes the page jump and then load the whole feed
+  on its own. Each new page loads once, when you reach the end.
+- An empty channel shows one way to add the first block instead of two. People
+  who can't add to the channel see a plain empty state.
+- The comments panel no longer stays on "Loading…" for the first block opened
+  from a freshly loaded channel.
+- The canvas server refuses edits that rotate an element, since nothing draws
+  rotation yet and comment pins on a rotated element landed off to one side.
+- The canvas load-test script counts each latency probe once and ignores
+  probes left over from earlier runs, so its p99 no longer reads seconds too
+  high.
+
 ## [1.15.0] - 2026-10-06
 
 ### Added

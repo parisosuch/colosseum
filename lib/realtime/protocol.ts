@@ -59,7 +59,8 @@ export type ChannelEvent =
 //   - `too-large`: one message was over the per-message limit (a paste of a
 //     few hundred strokes or more).
 //   - `doc-full`: the canvas is at its size ceiling. Deleting still works.
-//   - `invalid`: the edit wrote outside the doc's shape (canvas-doc.ts).
+//   - `invalid`: the edit wrote outside the doc's shape (canvas-doc.ts): a
+//     top-level type the doc doesn't define, or a non-zero `rotation`.
 //
 // Kept out of ChannelEvent until the client handles it: a type 100 event the
 // client doesn't know reaches its thread reducer.

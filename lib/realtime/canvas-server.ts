@@ -481,18 +481,137 @@ export function channelIdFromPath(url: string | undefined): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-// Whether an update creates a top-level type the doc doesn't define, and
-// whether it adds content at all (an update can carry deletions only). A new
-// top-level type only ever shows up as an item naming its parent by string:
-// items placed next to an existing one take that one's parent.
-function inspectUpdate(update: Uint8Array): { foreignRoot: boolean; adds: boolean } {
+// Where an item lands once Yjs integrates it: in a top-level type (`root`) or a
+// nested one, under a map key (null for a list item). Null for an item Yjs
+// will turn into a GC struct, which holds no value.
+type Placement = { root: boolean; key: string | null } | null;
+
+type Struct = Y.Item | Y.GC;
+
+// Whether an update writes outside the doc's shape, and whether it adds content
+// at all (an update can carry deletions only). Outside the shape is a
+// top-level type the doc doesn't define, or a non-zero `rotation` on an
+// element. Nothing draws, hit-tests or lays out a rotated element yet, but
+// comment pins turn with one (threadPosition in canvas-threads.ts), so a
+// rotation written by a peer would leave its pins off to one side of the
+// element everyone sees.
+//
+// An update that depends on structs the server doesn't have is refused too:
+// Yjs would park its items and integrate them later, when another update
+// supplies what they need, without them ever being checked. A client's own
+// messages arrive in order and a resync sends everything the server lacks, so
+// only a crafted or reordered stream gets here.
+//
+// Linear in the update: each item's placement is worked out once and kept.
+export function inspectUpdate(update: Uint8Array, doc: Y.Doc): { invalid: boolean; adds: boolean } {
   const { structs } = Y.decodeUpdate(update);
-  let foreignRoot = false;
-  for (const struct of structs) {
-    if (!(struct instanceof Y.Item)) continue;
-    if (typeof struct.parent === "string" && !DOC_ROOTS.has(struct.parent)) foreignRoot = true;
+  const adds = structs.some((s) => s instanceof Y.Item);
+  const refuse = { invalid: true, adds };
+
+  // Each client's structs, in the clock order an update lists them in. A
+  // client's structs must pick up where the doc's left off, without gaps
+  // (a Skip struct marks one), or Yjs holds the rest back.
+  const byClient = new Map<number, Struct[]>();
+  const covered = new Map<number, number>();
+  for (const s of structs) {
+    const client = s.id.client;
+    if (!covered.has(client)) covered.set(client, Y.getState(doc.store, client));
+    if (s instanceof Y.Skip) continue;
+    const upTo = covered.get(client)!;
+    if (s.id.clock > upTo) return refuse;
+    covered.set(client, Math.max(upTo, s.id.clock + s.length));
+    const list = byClient.get(client);
+    if (list) list.push(s);
+    else byClient.set(client, [s]);
   }
-  return { foreignRoot, adds: structs.some((s) => s instanceof Y.Item) };
+
+  // The struct holding `id`, from the doc if it has it, else from the update.
+  // Undefined when the server has neither.
+  const fromDoc = new WeakSet<Struct>();
+  const find = (id: Y.ID): Struct | undefined => {
+    if (id.clock < Y.getState(doc.store, id.client)) {
+      const s = Y.getItem(doc.store, id) as Struct;
+      fromDoc.add(s);
+      return s;
+    }
+    const list = byClient.get(id.client);
+    if (!list) return undefined;
+    let lo = 0;
+    let hi = list.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const s = list[mid];
+      if (id.clock < s.id.clock) hi = mid - 1;
+      else if (id.clock >= s.id.clock + s.length) lo = mid + 1;
+      else return s;
+    }
+    return undefined;
+  };
+  // Where a struct already in the doc sits.
+  const placedInDoc = (s: Struct): Placement => {
+    if (!(s instanceof Y.Item)) return null;
+    const parent = s.parent as Y.AbstractType<unknown> | null;
+    return parent ? { root: parent._item === null, key: s.parentSub } : null;
+  };
+
+  // Where an update item lands, as Yjs decides in Item.getMissing: from its own
+  // parent if it names one; otherwise a GC if either neighbour is one, else its
+  // left neighbour's placement, else its right one's. A map overwrite names
+  // only its left neighbour (the value it replaces), so a run of overwrites is
+  // a chain; each item on it is resolved once.
+  const placed = new Map<Y.Item, Placement>();
+  const resolving = new Set<Y.Item>();
+  const placementOf = (start: Y.Item): Placement | undefined => {
+    const chain: Y.Item[] = [];
+    let result: Placement | undefined;
+    let at = start;
+    for (;;) {
+      if (placed.has(at)) {
+        result = placed.get(at)!;
+        break;
+      }
+      if (at.parent !== null) {
+        result = { root: typeof at.parent === "string", key: at.parentSub };
+        break;
+      }
+      // A cycle: no order integrates it.
+      if (resolving.has(at)) return undefined;
+      resolving.add(at);
+      chain.push(at);
+      const left = at.origin ? find(at.origin) : null;
+      const right = at.rightOrigin ? find(at.rightOrigin) : null;
+      if (left === undefined || right === undefined) return undefined;
+      if (left instanceof Y.GC || right instanceof Y.GC || (!left && !right)) {
+        result = null;
+        break;
+      }
+      const next = (left ?? right) as Y.Item;
+      if (fromDoc.has(next)) {
+        result = placedInDoc(next);
+        break;
+      }
+      at = next;
+    }
+    for (const item of chain) {
+      placed.set(item, result);
+      resolving.delete(item);
+    }
+    return result;
+  };
+
+  for (const s of structs) {
+    if (!(s instanceof Y.Item)) continue;
+    if (typeof s.parent === "string" && !DOC_ROOTS.has(s.parent)) return refuse;
+    // Already held: applying it changes nothing.
+    if (s.id.clock + s.length <= Y.getState(doc.store, s.id.client)) continue;
+    if (s.parent instanceof Y.ID && find(s.parent) === undefined) return refuse;
+    const at = placementOf(s);
+    if (at === undefined) return refuse;
+    if (s.content instanceof Y.ContentDeleted) continue;
+    if (!at || at.root || at.key !== "rotation") continue;
+    if (!(s.content instanceof Y.ContentAny) || s.content.arr.some((v) => v !== 0)) return refuse;
+  }
+  return { invalid: false, adds };
 }
 
 export function createCanvasServer(options: CanvasServerOptions) {
@@ -647,8 +766,8 @@ export function createCanvasServer(options: CanvasServerOptions) {
 
   // A sync step 2 or update from a writer.
   function applyClientUpdate(room: Room, ws: WebSocket, conn: Conn, update: Uint8Array): void {
-    const { foreignRoot, adds } = inspectUpdate(update);
-    if (foreignRoot) return refuse(room, ws, conn, "invalid");
+    const { invalid, adds } = inspectUpdate(update, room.doc);
+    if (invalid) return refuse(room, ws, conn, "invalid");
     if (adds && !room.admits(update.length)) return refuse(room, ws, conn, "doc-full");
     room.count(update.length);
     Y.applyUpdate(room.doc, update, ws);

@@ -10,6 +10,18 @@
 // stamping and the debounced snapshot encode, not the authorize round trip
 // (connect time only) or the Postgres write (once a second at most).
 //
+// To load a running app instead (`bun run start`, or the compose stack), give
+// its URL and a channel that signed-out visitors can read:
+//
+//   bun scripts/canvas-load.ts --url http://localhost:3000 --channel 3 [--pid <server pid>]
+//      [--email alice@example.test] [--password password]
+//
+// Editors all sign in as that one user, each on its own socket like separate
+// tabs, so the user must be able to contribute to the channel. Viewers connect
+// signed out. CPU and memory are sampled only when --pid names the server
+// process. The canvas keeps what earlier runs left on it, and gets the 300
+// starting elements if it doesn't have them yet.
+//
 // Clients run in their own child processes, five to a process, so they can't
 // starve each other or the server of a core. Linux only (/proc).
 
@@ -37,6 +49,11 @@ function arg(name: string, fallback: number): number {
   return i > 0 ? Number(process.argv[i + 1]) : fallback;
 }
 
+function stringArg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+
 function element(doc: Y.Doc, id: string, i: number) {
   const el = new Y.Map<unknown>();
   el.set("type", i % 3 === 0 ? "stroke" : "rect");
@@ -59,6 +76,52 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
+}
+
+// ---------------------------------------------------------------------------
+// Edit-to-client latency. Editor 0 stamps the wall clock on a "probe" element
+// as part of its drag, and every other client notes when each stamp lands.
+//
+// The probe keeps its last stamp between drags, so every later change to the
+// canvas (another editor's drag, a new stroke) shows a client the same probe
+// again, up to 2s after it was sent. And a canvas that outlives a run still
+// holds the previous run's last probe when the next run connects. So a stamp
+// counts once, on the change that first shows it, and only if it was sent
+// after the run started.
+//
+// A stamp is marked seen even before start(): the clients hear "go" a moment
+// apart, and a probe that reached this client first would otherwise count
+// late, on whatever change came after start().
+// ---------------------------------------------------------------------------
+
+export function probeCounter() {
+  let last = -Infinity;
+  let since = Infinity;
+  return {
+    start(runStartedAt: number) {
+      since = runStartedAt;
+    },
+    // Latency for a newly seen stamp sent since start(), otherwise null.
+    see(sentAt: unknown, now: number): number | null {
+      if (typeof sentAt !== "number" || sentAt <= last) return null;
+      last = sentAt;
+      return sentAt < since ? null : now - sentAt;
+    },
+  };
+}
+
+// Latencies for one client's doc. Nothing is recorded until start(), so the
+// initial sync and anything before the run don't count.
+export function watchProbes(doc: Y.Doc, now: () => number = Date.now) {
+  const latencies: number[] = [];
+  const counter = probeCounter();
+  const check = () => {
+    const latency = counter.see(elementsOf(doc).get("probe")?.get("sentAt"), now());
+    if (latency !== null) latencies.push(latency);
+  };
+  check();
+  elementsOf(doc).observeDeep(check);
+  return { latencies, start: counter.start };
 }
 
 // ---------------------------------------------------------------------------
@@ -103,17 +166,28 @@ function serve() {
 
 async function clients() {
   const url = process.argv[3];
-  const as = process.argv[4] as "write" | "read";
-  const first = Number(process.argv[5]);
-  const count = Number(process.argv[6]);
-  const cursorHz = Number(process.argv[7]);
+  const channel = process.argv[4];
+  const as = process.argv[5] as "write" | "read";
+  const first = Number(process.argv[6]);
+  const count = Number(process.argv[7]);
+  const cursorHz = Number(process.argv[8]);
+  // Against a running app, editors carry the session cookie main signed in
+  // with. The in-process server ignores it and authorizes from the params.
+  const cookie = as === "write" ? process.env.CANVAS_LOAD_COOKIE : undefined;
+  const Socket = cookie
+    ? class extends WebSocket {
+        constructor(address: string | URL, protocols?: string | string[]) {
+          super(address, { protocols, headers: { cookie } } as unknown as string[]);
+        }
+      }
+    : WebSocket;
 
   const conns = Array.from({ length: count }, (_, k) => {
     const i = first + k;
     const doc = new Y.Doc();
-    const provider = new WebsocketProvider(url, String(CHANNEL), doc, {
+    const provider = new WebsocketProvider(url, channel, doc, {
       params: { as, user: `${as}-${i}` },
-      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+      WebSocketPolyfill: Socket as unknown as typeof globalThis.WebSocket,
       disableBc: true,
     });
     provider.messageHandlers[MESSAGE_CHANNEL_EVENT] = () => {};
@@ -128,18 +202,23 @@ async function clients() {
     ),
   );
 
-  // Edit-to-client latency: editor 0 stamps the wall clock on a probe element
-  // and every other client notes when it lands.
-  const latencies: number[] = [];
-  for (const { doc } of conns) {
-    elementsOf(doc).observeDeep(() => {
-      const sent = elementsOf(doc).get("probe")?.get("sentAt") as number | undefined;
-      if (sent && !(as === "write" && first === 0)) latencies.push(Date.now() - sent);
+  // A running app's canvas starts empty. The in-process server's starts with
+  // these already.
+  const seedDoc = conns[0].doc;
+  if (as === "write" && first === 0 && !elementsOf(seedDoc).has("seed-0")) {
+    seedDoc.transact(() => {
+      for (let i = 0; i < STARTING_ELEMENTS; i++) element(seedDoc, `seed-${i}`, i);
     });
   }
 
+  // Every client but editor 0, which sends the probes.
+  const watchers = conns
+    .filter(({ i }) => !(as === "write" && i === 0))
+    .map(({ doc }) => watchProbes(doc));
+
   const timers: ReturnType<typeof setInterval>[] = [];
-  const start = () => {
+  const start = (runStartedAt: number) => {
+    for (const watcher of watchers) watcher.start(runStartedAt);
     if (as !== "write") return;
     // Per editor:
     // - cursor: awareness at --cursor-hz
@@ -186,10 +265,10 @@ async function clients() {
   let startedAt = Date.now();
   console.log("READY");
   for await (const line of createInterface({ input: process.stdin })) {
-    if (line === "go") {
+    if (line.startsWith("go ")) {
       cpuStart = process.cpuUsage();
       startedAt = Date.now();
-      start();
+      start(Number(line.slice(3)));
     } else if (line === "stop") {
       for (const timer of timers) clearInterval(timer);
       const used = process.cpuUsage(cpuStart);
@@ -197,7 +276,8 @@ async function clients() {
       console.log(
         JSON.stringify({
           cpu: ((used.user + used.system) / 1e6 / seconds) * 100,
-          latencies,
+          as,
+          latencies: watchers.flatMap((w) => w.latencies),
           elements: elementsOf(conns[0].doc).size,
           bytes: Y.encodeStateAsUpdate(conns[0].doc).byteLength,
         }),
@@ -250,28 +330,74 @@ function lines(child: ChildProcess, onLine: (line: string) => void) {
   createInterface({ input: child.stdout! }).on("line", onLine);
 }
 
+// Sign in to a running app and return the session cookie for the editors.
+async function signIn(base: string, email: string, password: string): Promise<string> {
+  const res = await fetch(new URL("/api/auth/sign-in/email", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: new URL(base).origin },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) throw new Error(`sign-in as ${email} returned ${res.status}`);
+  return res.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+}
+
+function latencyLine(latencies: number[]): string {
+  if (latencies.length === 0) return "no probes delivered";
+  return (
+    `p50 ${percentile(latencies, 50)} ms, p95 ${percentile(latencies, 95)} ms, ` +
+    `p99 ${percentile(latencies, 99)} ms, max ${Math.max(...latencies)} ms ` +
+    `over ${latencies.length} deliveries`
+  );
+}
+
 async function main() {
   const editors = arg("editors", 10);
   const viewers = arg("viewers", 50);
   const seconds = arg("seconds", 60);
   const cursorHz = arg("cursor-hz", 20);
+  const target = stringArg("url");
   const self = [import.meta.path];
 
-  const server = spawn(process.execPath, [...self, "serve"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const port = await new Promise<number>((resolve) =>
-    lines(server, (line) => {
-      const match = /^PORT (\d+)/.exec(line);
-      if (match) resolve(Number(match[1]));
-    }),
-  );
-  const pid = server.pid!;
-  const url = `ws://127.0.0.1:${port}/realtime/canvas`;
+  let server: ChildProcess | null = null;
+  let pid: number | null;
+  let url: string;
+  let channel: string;
+  const env = { ...process.env };
+  if (target) {
+    channel = stringArg("channel") ?? "";
+    if (!/^\d+$/.test(channel)) throw new Error("--url needs --channel <id>");
+    pid = stringArg("pid") ? Number(stringArg("pid")) : null;
+    url = new URL("/realtime/canvas", target).href.replace(/^http/, "ws");
+    env.CANVAS_LOAD_COOKIE = await signIn(
+      target,
+      stringArg("email") ?? "alice@example.test",
+      stringArg("password") ?? "password",
+    );
+  } else {
+    server = spawn(process.execPath, [...self, "serve"], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const port = await new Promise<number>((resolve) =>
+      lines(server!, (line) => {
+        const match = /^PORT (\d+)/.exec(line);
+        if (match) resolve(Number(match[1]));
+      }),
+    );
+    pid = server.pid!;
+    url = `ws://127.0.0.1:${port}/realtime/canvas`;
+    channel = String(CHANNEL);
+  }
+  const sampleOrWait = async (span: number) =>
+    pid === null ? (await sleep(span * 1000), "not sampled (no --pid)") : sample(pid, span);
+
   console.log(
-    `${editors} editors, ${viewers} viewers, cursors at ${cursorHz} Hz, ${seconds}s under load`,
+    `${editors} editors, ${viewers} viewers, cursors at ${cursorHz} Hz, ${seconds}s under load` +
+      (target ? `, canvas ${channel} on ${target}` : ""),
   );
-  console.log(`idle, no clients:      ${await sample(pid, 5)}`);
+  console.log(`idle, no clients:      ${await sampleOrWait(5)}`);
 
   const workers: { proc: ChildProcess; ready: Promise<void>; result: Promise<string> }[] = [];
   const launch = (as: "write" | "read", total: number) => {
@@ -279,8 +405,8 @@ async function main() {
       const count = Math.min(CLIENTS_PER_PROCESS, total - first);
       const proc = spawn(
         process.execPath,
-        [...self, "clients", url, as, String(first), String(count), String(cursorHz)],
-        { stdio: ["pipe", "pipe", "inherit"] },
+        [...self, "clients", url, channel, as, String(first), String(count), String(cursorHz)],
+        { stdio: ["pipe", "pipe", "inherit"], env },
       );
       let ready!: () => void;
       let done!: (s: string) => void;
@@ -296,31 +422,43 @@ async function main() {
   launch("write", editors);
   launch("read", viewers);
   await Promise.all(workers.map((w) => w.ready));
-  console.log(`connected, no traffic: ${await sample(pid, 5)}`);
+  console.log(`connected, no traffic: ${await sampleOrWait(5)}`);
 
-  for (const w of workers) w.proc.stdin!.write("go\n");
-  console.log(`under load:            ${await sample(pid, seconds)}`);
+  // Probes stamped before this moment are left over from an earlier run.
+  const runStartedAt = Date.now();
+  for (const w of workers) w.proc.stdin!.write(`go ${runStartedAt}\n`);
+  console.log(`under load:            ${await sampleOrWait(seconds)}`);
   for (const w of workers) w.proc.stdin!.write("stop\n");
 
   const results = (await Promise.all(workers.map((w) => w.result))).map(
-    (r) => JSON.parse(r) as { cpu: number; latencies: number[]; elements: number; bytes: number },
+    (r) =>
+      JSON.parse(r) as {
+        cpu: number;
+        as: "write" | "read";
+        latencies: number[];
+        elements: number;
+        bytes: number;
+      },
   );
-  const latencies = results.flatMap((r) => r.latencies);
-  console.log(
-    `edit → client latency: p50 ${percentile(latencies, 50)} ms, p95 ${percentile(latencies, 95)} ms, ` +
-      `p99 ${percentile(latencies, 99)} ms over ${latencies.length} deliveries`,
-  );
+  const latencies = (as?: "write" | "read") =>
+    results.filter((r) => !as || r.as === as).flatMap((r) => r.latencies);
+  console.log(`edit → any client:     ${latencyLine(latencies())}`);
+  console.log(`edit → other editor:   ${latencyLine(latencies("write"))}`);
+  console.log(`edit → viewer:         ${latencyLine(latencies("read"))}`);
   console.log(
     `busiest client process: ${Math.max(...results.map((r) => r.cpu)).toFixed(1)}% of one core`,
   );
   console.log(
     `doc at the end: ${results[0].elements} elements, ${(results[0].bytes / 1024).toFixed(0)} KB encoded`,
   );
-  server.kill("SIGTERM");
+  server?.kill("SIGTERM");
   process.exit(0);
 }
 
-const mode = process.argv[2];
-if (mode === "serve") serve();
-else if (mode === "clients") await clients();
-else await main();
+// Only when run, so the test can import the probe counting.
+if (import.meta.main) {
+  const mode = process.argv[2];
+  if (mode === "serve") serve();
+  else if (mode === "clients") await clients();
+  else await main();
+}

@@ -46,7 +46,8 @@ export type BaseElement = {
   // box before rotation: CSS `rotate()` with its default transform origin, as
   // the renderer will apply it. A frame or group turns its children with it,
   // since their x/y are in its space. Nothing draws or edits rotation yet;
-  // canvas threads already follow it (threadPosition in canvas-threads.ts).
+  // canvas threads already follow it (threadPosition in canvas-threads.ts), so
+  // the realtime server refuses an edit that sets it to anything but 0.
   rotation: number;
   // The frame or group this element sits in; null at the top level. Parent
   // links are what make the layer tree.

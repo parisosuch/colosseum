@@ -16,7 +16,7 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 
-import { ELEMENTS_KEY, elementsOf, removeBlockElements } from "./canvas-doc";
+import { ELEMENTS_KEY, elementsOf, removeBlockElements, zeroRotations } from "./canvas-doc";
 import { affects, isAccessEvent } from "./canvas-permissions";
 import {
   claimClientId,
@@ -737,6 +737,11 @@ export function createCanvasServer(options: CanvasServerOptions) {
       // any other change.
       const live = await store.columnIds(channelId);
       removeBlockElements(room.doc, (id) => live.has(id), SERVER_ORIGIN);
+      // A doc saved before the server refused rotation can still hold one.
+      // Zeroed once here, after the threads attach so their pins follow, and
+      // saved like any change. Otherwise a writer who deletes such an element
+      // and undoes re-creates the rotation, and gets refused for it.
+      zeroRotations(room.doc, SERVER_ORIGIN);
     })();
     // A failed load mustn't poison the id for the next connection, nor leave
     // the awareness timer, the doc and its thread observers behind.

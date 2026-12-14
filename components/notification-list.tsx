@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AtSign, Bell, CheckCheck, Link2, MessageSquare, UserPlus } from "lucide-react";
@@ -17,6 +17,7 @@ import { GradientSpin } from "@/components/gradient-spin";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UserProfilePicture } from "@/components/user-profile-picture";
+import { useLoadMore } from "@/components/use-load-more";
 
 const ICON: Record<NotificationType, typeof MessageSquare> = {
   comment: MessageSquare,
@@ -141,7 +142,6 @@ export default function NotificationList({
   // The database's count, not the loaded rows': 90 unread behind a 30-row page
   // has to read 90. Moves optimistically as rows are marked read.
   const [unreadCount, setUnreadCount] = useState(initialUnreadCount);
-  const sentinelRef = useRef<HTMLDivElement>(null);
 
   const feed = feeds[filter];
   // The unread page is filtered server-side; this drops the rows marked read
@@ -169,23 +169,15 @@ export default function NotificationList({
     }
   };
 
-  // Auto-load the next page as the sentinel nears view — the list keeps filling
-  // the viewport as you scroll, no stranded button. Both filters page: an empty
-  // Unread view puts the sentinel on screen, which fetches its first page.
-  useEffect(() => {
-    if (!feed.hasMore || loading) return;
-    const el = sentinelRef.current;
-    if (!el) return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) loadMore();
-      },
-      { rootMargin: "600px" },
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, feed.hasMore, loading, feed.items.length]);
+  // Auto-load the next page as the sentinel nears the bottom of the scroll
+  // container — the list keeps filling as you scroll, no stranded button. Both
+  // filters page: an empty Unread view puts the sentinel in range, which
+  // fetches its first page. The observer is off while a page is loading and
+  // rebuilt once it lands, so a sentinel still in range asks again.
+  const sentinelRef = useLoadMore(() => loadMore(), {
+    enabled: feed.hasMore && !loading,
+    resetKey: `${filter}:${feed.items.length}`,
+  });
 
   return (
     <div className="space-y-6">

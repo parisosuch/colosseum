@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { ViewToggle } from "./view-toggle";
+import { useLoadMore } from "./use-load-more";
 import {
   CHANNELS_PAGE,
   filterSortChannels,
@@ -149,26 +150,11 @@ export function ChannelsView({
     // the batch before them lands.
   }, [shownIds, view, handle, retries, cards]);
 
-  // Grow the window as a sentinel below the grid nears the viewport, the way
-  // the channel board and the Explore feed page. A ref keeps the observer
-  // callback pointed at the current hasMore without re-creating the observer.
-  const growRef = useRef<() => void>(() => {});
-  growRef.current = () => {
+  // Grow the window as a sentinel below the grid nears the bottom of the
+  // scroll container, the way the channel board and the Explore feed page.
+  const sentinelRef = useLoadMore(() => {
     if (hasMore && !cardsFailed) setWindowSize((n) => n + CHANNELS_PAGE);
-  };
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) growRef.current();
-      },
-      { rootMargin: "600px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  });
 
   return (
     <div className="space-y-4">

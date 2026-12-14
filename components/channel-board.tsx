@@ -45,7 +45,7 @@ import {
   getScreenshotsForUrlsAction,
   reorderColumnAction,
 } from "@/lib/colosseum/actions";
-import { Plus, SearchX, Upload } from "lucide-react";
+import { Inbox, Plus, SearchX, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useShare } from "@/components/share-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -98,12 +98,18 @@ function BlockSkeleton({ view }: { view: "grid" | "list" }) {
 // nothing — the second is a control the viewer can undo, and in list view both
 // used to render as a bare table header over no rows. The filtered case carries
 // the way out; a filter that hides everything and offers no exit is a dead end.
+// `onAdd` puts the "Add block" button inside the empty state (list view), where
+// it replaces the standalone button rather than stacking under it.
 function EmptyBlocks({
   filtered,
   onClearFilters,
+  onAdd,
+  className,
 }: {
   filtered: boolean;
   onClearFilters: () => void;
+  onAdd?: () => void;
+  className?: string;
 }) {
   if (filtered) {
     return (
@@ -111,6 +117,7 @@ function EmptyBlocks({
         icon={SearchX}
         title="Nothing matches"
         description="No block in this channel matches the current search and filter."
+        className={className}
       >
         <Button variant="outline" size="sm" onClick={onClearFilters}>
           Clear filters
@@ -123,7 +130,14 @@ function EmptyBlocks({
       icon={Plus}
       title="No blocks yet"
       description="Paste a link, drop a file, or type a note to start this channel."
-    />
+      className={className}
+    >
+      {onAdd ? (
+        <Button variant="outline" size="sm" onClick={onAdd}>
+          Add block
+        </Button>
+      ) : null}
+    </EmptyState>
   );
 }
 
@@ -327,6 +341,10 @@ export default function ChannelBoard({
   // Whether the board is showing a subset of the channel. Sort doesn't narrow
   // anything, so it isn't part of this.
   const isFiltered = debouncedSearch.trim() !== "" || typeFilter !== "all";
+  // The channel has no blocks at all, as opposed to a filter that matched none.
+  // A contributor then gets one way to add the first block, never two stacked:
+  // the input tile in grid view, the empty state's own "Add block" in list view.
+  const channelEmpty = columns.length === 0 && !loadingPage && !isFiltered;
   const clearFilters = () => {
     setSearch("");
     setTypeFilter("all");
@@ -1011,8 +1029,9 @@ export default function ChannelBoard({
         escape to put it back.
       </p>
 
+      {/* A viewer who can't add blocks gets no add affordance, the icon included. */}
       {!canContribute && totalCount === 0 ? (
-        <EmptyState icon={Plus} title="No blocks yet" description="This channel is empty." />
+        <EmptyState icon={Inbox} title="No blocks yet" description="This channel is empty." />
       ) : (
         <>
           {/* The list on screen belongs to the previous selection until the new
@@ -1031,7 +1050,7 @@ export default function ChannelBoard({
               // Table view: the block input collapses behind an "Add block"
               // button, then a plain header + full-width rows (see column.tsx).
               <div className="flex flex-col gap-2">
-                {canContribute ? (
+                {canContribute && !channelEmpty ? (
                   <Button
                     variant="outline"
                     size="sm"
@@ -1046,7 +1065,11 @@ export default function ChannelBoard({
                   {/* No header over an empty table — that reads as a rendering
                       failure rather than as "there is nothing here". */}
                   {columns.length === 0 && !loadingPage ? (
-                    <EmptyBlocks filtered={isFiltered} onClearFilters={clearFilters} />
+                    <EmptyBlocks
+                      filtered={isFiltered}
+                      onClearFilters={clearFilters}
+                      onAdd={canContribute ? () => setAdding(true) : undefined}
+                    />
                   ) : (
                     <>
                       <div className={`border-b px-2 py-2 text-label ${LIST_GRID}`}>
@@ -1118,10 +1141,18 @@ export default function ChannelBoard({
                     ))}
               </div>
             )}
-            {/* The grid's own empty state sits under the input tile, which stays
-                available to add the first block. */}
-            {view === "grid" && columns.length === 0 && !loadingPage ? (
-              <EmptyBlocks filtered={isFiltered} onClearFilters={clearFilters} />
+            {/* In grid view an empty channel is the input tile alone, which is
+                already the way to add the first block. A filter that matched
+                nothing still says so, spaced off the tile by the grid's gap. */}
+            {view === "grid" &&
+            columns.length === 0 &&
+            !loadingPage &&
+            !(canContribute && channelEmpty) ? (
+              <EmptyBlocks
+                filtered={isFiltered}
+                onClearFilters={clearFilters}
+                className={canContribute ? "mt-4" : undefined}
+              />
             ) : null}
           </div>
           {/* Infinite-scroll sentinel + load-more spinner. */}

@@ -140,7 +140,9 @@ export default async function RootLayout({
                 Bottom padding on mobile clears the fixed bottom bar so the last
                 content isn't hidden behind it. */}
               {/* data-scroll-root: the channel page saves this element's
-                  scroll on the way into its canvas and restores it on Back. */}
+                  scroll on the way into its canvas and restores it on Back,
+                  and the infinite-scroll sentinels (useLoadMore) observe
+                  against it so their rootMargin applies. */}
               <div
                 data-scroll-root
                 className="flex-1 min-h-0 flex flex-col overflow-y-auto pb-[calc(3.5rem+env(safe-area-inset-bottom))] sm:pb-0"

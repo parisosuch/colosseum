@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
+  Bookmark,
   Laptop,
   LogOutIcon,
   MailIcon,
@@ -36,7 +37,7 @@ function ThemeIcon({ theme }: { theme?: string }) {
   return <Icon size={ICON_SIZE} className="text-muted-foreground" />;
 }
 
-// The desktop avatar menu body: Profile, Settings, Invites, a Theme submenu,
+// The desktop avatar menu body: Profile, Saved, Groups, Settings, Invites, a Theme submenu,
 // and Logout — account actions only. The Developers and Changelog pages are
 // public and live in the site footer, where a signed-out visitor can find them.
 // (The mobile bottom nav mirrors these in ProfileDrawer.)
@@ -56,6 +57,11 @@ export function UserMenuItems({ handle, isAdmin }: { handle: string; isAdmin?: b
       <DropdownMenuItem onSelect={() => router.push(`/${handle}`)}>
         <UserIcon />
         Profile
+      </DropdownMenuItem>
+
+      <DropdownMenuItem onSelect={() => router.push("/saved")}>
+        <Bookmark />
+        Saved
       </DropdownMenuItem>
 
       <DropdownMenuItem onSelect={() => router.push("/groups")}>

@@ -42,6 +42,7 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
@@ -61,6 +62,15 @@ function DialogContent({
             "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 relative grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border p-6 shadow-lg ![animation-duration:var(--duration-panel)] [animation-timing-function:var(--ease-out)] data-[state=closed]:![animation-duration:var(--duration-ui)] data-[state=closed]:[animation-timing-function:var(--ease-in)] sm:max-w-lg",
             className,
           )}
+          // Toasts render outside every dialog, so Radix reads a press on one as
+          // a click outside and closes the dialog. A toast's own action decides
+          // what happens to the dialog; swiping or pressing a toast shouldn't.
+          onInteractOutside={(e) => {
+            if ((e.target as Element | null)?.closest?.("[data-sonner-toaster]")) {
+              e.preventDefault();
+            }
+            onInteractOutside?.(e);
+          }}
           {...props}
         >
           {children}

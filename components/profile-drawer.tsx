@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
+  Bookmark,
   Laptop,
   LogOutIcon,
   MailIcon,
@@ -26,7 +27,7 @@ import {
 } from "@/components/ui/drawer";
 import { TAB, TabLabel } from "@/components/mobile-tab";
 
-// The mobile avatar opens a bottom drawer of account links (Profile, Settings,
+// The mobile avatar opens a bottom drawer of account links (Profile, Saved, Groups, Settings,
 // Invites), a theme picker, and Logout — the mobile counterpart to the desktop
 // avatar dropdown (UserMenu), and kept in step with it. Developers and
 // Changelog are public pages and live in the site footer instead.
@@ -74,6 +75,7 @@ export function ProfileDrawer({
 
         <div className="flex flex-col px-2 pb-6">
           <NavRow icon={<UserIcon size={18} />} label="Profile" onClick={() => go(`/${handle}`)} />
+          <NavRow icon={<Bookmark size={18} />} label="Saved" onClick={() => go("/saved")} />
           <NavRow icon={<UsersIcon size={18} />} label="Groups" onClick={() => go("/groups")} />
           <NavRow
             icon={<SettingsIcon size={18} />}

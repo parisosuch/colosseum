@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
+  Bookmark,
   HomeIcon,
   Laptop,
   LayersIcon,
@@ -98,6 +99,7 @@ export default function CommandPalette({ handle }: { handle: string }) {
       // user's own profile is reachable as Profile, the name the user menu uses.
       { label: "Home", icon: HomeIcon, run: () => router.push("/explore") },
       { label: "Profile", icon: UserIcon, run: () => router.push(`/${handle}`) },
+      { label: "Saved", icon: Bookmark, run: () => router.push("/saved") },
       { label: "Settings", icon: SettingsIcon, run: () => router.push("/settings") },
       { label: "Invites", icon: MailIcon, run: () => router.push("/invites") },
     ],

@@ -2,15 +2,17 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Compass } from "lucide-react";
 
-import { groupActivity, type ActivityItem } from "@/lib/colosseum/activity";
+import { groupActivity, type ActivityItem, type FeedScope } from "@/lib/colosseum/activity";
 import { timeAgo } from "@/lib/utils";
 import PageHeader from "@/components/page-header";
 import ColumnPreview from "@/components/column-preview";
 import CreateChannelButton from "@/components/create-channel-button";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UserProfilePicture } from "@/components/user-profile-picture";
 import { ExploreLoadMore } from "@/components/explore-load-more";
 import { FeedBlockModal } from "@/components/feed-block-modal";
+import { HideMineToggle } from "@/components/hide-mine-toggle";
 
 // The focal card: a large square framing the block/channel/avatar.
 const FOCAL_CARD =
@@ -239,13 +241,16 @@ export function ActivityRow({
   );
 }
 
-// The Explore page: a feed of recent public activity across the whole invite-
-// connected network, each item showing the block or channel as the focal point.
-export default function ExploreView({
+// The feed itself: the rows, then infinite scroll below them. Shared by Explore
+// and a profile's Timeline, which differ only in the scope they page through
+// and what they say when there's nothing to show.
+export function ActivityFeed({
   activity,
   cursor,
   hasMore,
   viewerId,
+  scope,
+  empty,
 }: {
   activity: ActivityItem[];
   // Where load-more picks up, and whether there is anything left to pick up.
@@ -254,47 +259,98 @@ export default function ExploreView({
   cursor: string | null;
   hasMore: boolean;
   viewerId: string | null;
+  scope: FeedScope;
+  empty: ReactNode;
+}) {
+  if (activity.length === 0) return empty;
+  return (
+    // gap on the flex container spaces the items reliably (margins on the
+    // children don't in a centered column). Load-more appends its pages as
+    // further siblings so they share the same spacing.
+    <div className="flex flex-col items-center gap-16">
+      {groupActivity(activity).map((group, i) => (
+        <ActivityRow
+          key={activityKey(group[0])}
+          group={group}
+          viewerId={viewerId}
+          // Feed cards are full-width and stacked, so only the top couple
+          // are ever on screen at load.
+          priority={i < EAGER_FEED_CARDS}
+        />
+      ))}
+      <ExploreLoadMore
+        // A new scope is a different feed: start its paging over rather than
+        // carrying the old one's cursor and appended pages across.
+        key={JSON.stringify(scope)}
+        initialCursor={cursor}
+        initialHasMore={hasMore}
+        scope={scope}
+        signedIn={viewerId !== null}
+      />
+    </div>
+  );
+}
+
+// The Explore page: a feed of recent public activity across the whole invite-
+// connected network, each item showing the block or channel as the focal point.
+export default function ExploreView({
+  activity,
+  cursor,
+  hasMore,
+  viewerId,
+  hideMine,
+}: {
+  activity: ActivityItem[];
+  cursor: string | null;
+  hasMore: boolean;
+  viewerId: string | null;
+  // "Hide my posts" is on. Only ever true for a signed-in viewer.
+  hideMine: boolean;
 }) {
   return (
     <div className="w-full flex-1 p-6 sm:p-12 space-y-8">
       <PageHeader crumbs={[{ label: "Explore" }]} />
-      <div className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-muted-foreground">Recent activity from across Colosseum.</p>
+        {viewerId ? <HideMineToggle hideMine={hideMine} /> : null}
       </div>
 
-      {activity.length === 0 ? (
-        // An empty feed means the whole instance is empty, so the way out is to
-        // put something in it. Signed-out visitors get the explanation without
-        // the button, which would only bounce them through login.
-        <EmptyState
-          icon={Compass}
-          title="Nothing here yet"
-          description="Blocks and channels show up here as people across the network add them."
-        >
-          {viewerId ? <CreateChannelButton /> : null}
-        </EmptyState>
-      ) : (
-        // gap on the flex container spaces the items reliably (margins on the
-        // children don't in a centered column). Load-more appends its pages as
-        // further siblings so they share the same spacing.
-        <div className="flex flex-col items-center gap-16">
-          {groupActivity(activity).map((group, i) => (
-            <ActivityRow
-              key={activityKey(group[0])}
-              group={group}
-              viewerId={viewerId}
-              // Feed cards are full-width and stacked, so only the top couple
-              // are ever on screen at load.
-              priority={i < EAGER_FEED_CARDS}
-            />
-          ))}
-          <ExploreLoadMore
-            initialCursor={cursor}
-            initialHasMore={hasMore}
-            signedIn={viewerId !== null}
-          />
-        </div>
-      )}
+      <ActivityFeed
+        // Keyed so switching the toggle replaces the list instead of diffing
+        // one feed's rows into the other's.
+        key={hideMine ? "hide-mine" : "all"}
+        activity={activity}
+        cursor={cursor}
+        hasMore={hasMore}
+        viewerId={viewerId}
+        scope={{ kind: "explore", hideMine }}
+        empty={
+          hideMine ? (
+            // Everything recent is the viewer's own, so the feed is only empty
+            // through the filter. The way out is to turn it off.
+            <EmptyState
+              icon={Compass}
+              title="Nothing from anyone else yet"
+              description="Everything recent here is yours."
+            >
+              <Button asChild variant="secondary">
+                <Link href="/explore">Show my posts</Link>
+              </Button>
+            </EmptyState>
+          ) : (
+            // An empty feed means the whole instance is empty, so the way out is
+            // to put something in it. Signed-out visitors get the explanation
+            // without the button, which would only bounce them through login.
+            <EmptyState
+              icon={Compass}
+              title="Nothing here yet"
+              description="Blocks and channels show up here as people across the network add them."
+            >
+              {viewerId ? <CreateChannelButton /> : null}
+            </EmptyState>
+          )
+        }
+      />
     </div>
   );
 }

@@ -9,9 +9,11 @@ import {
   blockLabel,
   getActivityFeed,
   getActivityPage,
+  feedFilter,
   groupActivity,
   type ActivityItem,
 } from "./activity";
+import { SIGNED_OUT } from "./viewer";
 import { createChannel, viewerScope } from "./channel";
 import { uploadURLColumn } from "./column";
 import { addChannelMemberByHandle } from "./member";
@@ -160,19 +162,23 @@ test("groupActivity: a channel-column never joins a group", () => {
 // have put in the database. Each batch takes a window above the last, so two
 // tests' blocks never interleave.
 let stampWindow = Date.now() + 60 * 60 * 1000;
-async function stampedBlocks(specs: { by: string; channelId: number }[]) {
+async function stampedBlocks(specs: { by: string; channelId: number }[]): Promise<number[]> {
   stampWindow += (specs.length + 1) * 1000;
   const base = stampWindow;
-  await db.insert(column).values(
-    specs.map((s, i) => ({
-      type: "url" as const,
-      url: `https://ponytail.example/explore-558-${i}`,
-      created_by: s.by,
-      channel_id: s.channelId,
-      // Newest first once the feed sorts, so index 0 leads the page.
-      created_at: new Date(base - i * 1000),
-    })),
-  );
+  const rows = await db
+    .insert(column)
+    .values(
+      specs.map((s, i) => ({
+        type: "url" as const,
+        url: `https://ponytail.example/explore-558-${i}`,
+        created_by: s.by,
+        channel_id: s.channelId,
+        // Newest first once the feed sorts, so index 0 leads the page.
+        created_at: new Date(base - i * 1000),
+      })),
+    )
+    .returning({ id: column.id });
+  return rows.map((r) => r.id);
 }
 
 test("getActivityFeed: pages through blocks written inside one millisecond", async () => {
@@ -327,4 +333,153 @@ test("a cursor from an older page still pages, as a bare timestamp", async () =>
   const next = await getActivityFeed(await viewerScope(null), 1, legacy);
   expect(next[0].column?.id).not.toBe(page[0].column?.id);
   expect(next[0].at < legacy).toBe(true);
+});
+
+const blockIds = (items: ActivityItem[]) =>
+  items.filter((i) => i.kind === "block").map((i) => i.column!.id);
+
+test("feedFilter: hiding your own posts needs someone to hide", async () => {
+  const alice = await viewerScope(USERS.alice.id);
+  expect(feedFilter({ kind: "explore", hideMine: true }, alice)).toEqual({
+    exclude: { userId: USERS.alice.id, ownerId: USERS.alice.ownerId },
+  });
+  expect(feedFilter({ kind: "explore", hideMine: false }, alice)).toEqual({});
+  // Signed out there is no "mine", so the flag does nothing.
+  expect(feedFilter({ kind: "explore", hideMine: true }, SIGNED_OUT)).toEqual({});
+  // A timeline names its author and ignores who is looking.
+  expect(feedFilter({ kind: "timeline", userId: USERS.bob.id }, alice)).toEqual({
+    author: USERS.bob.id,
+  });
+});
+
+test("getActivityFeed: hiding my posts leaves out my blocks, channels and join", async () => {
+  const channel = await createChannel({
+    title: "Alice hides this",
+    access: "public",
+    owned_by: USERS.alice.ownerId,
+  });
+  await addChannelMemberByHandle(channel.id, USERS.bob.handle);
+  const [mine, theirs] = await stampedBlocks([
+    { by: USERS.alice.id, channelId: channel.id },
+    { by: USERS.bob.id, channelId: channel.id },
+  ]);
+
+  const alice = await viewerScope(USERS.alice.id);
+  const [all, hidden] = await Promise.all([
+    getActivityFeed(alice, 500),
+    getActivityFeed(alice, 500, undefined, feedFilter({ kind: "explore", hideMine: true }, alice)),
+  ]);
+
+  // Without the filter all of it is there.
+  expect(blockIds(all)).toContain(mine);
+  expect(all.some((i) => i.kind === "channel" && i.channelId === channel.id)).toBe(true);
+  expect(all.some((i) => i.kind === "user" && i.handle === USERS.alice.handle)).toBe(true);
+
+  // With it, nothing Alice did survives, and Bob's add to her channel does.
+  expect(hidden.some((i) => i.handle === USERS.alice.handle)).toBe(false);
+  expect(blockIds(hidden)).not.toContain(mine);
+  expect(blockIds(hidden)).toContain(theirs);
+});
+
+test("getActivityFeed: hiding my posts pages from the filtered order", async () => {
+  const channel = await createChannel({
+    title: "Interleaved",
+    access: "public",
+    owned_by: USERS.bob.ownerId,
+  });
+  await addChannelMemberByHandle(channel.id, USERS.alice.handle);
+  // Alice and Bob take turns, newest first. Filtering after the query would
+  // leave a page half empty and a cursor pointing at one of Alice's blocks.
+  const ids = await stampedBlocks(
+    Array.from({ length: 6 }, (_, i) => ({
+      by: i % 2 === 0 ? USERS.alice.id : USERS.bob.id,
+      channelId: channel.id,
+    })),
+  );
+  const bobs = ids.filter((_, i) => i % 2 === 1);
+
+  const alice = await viewerScope(USERS.alice.id);
+  const filter = feedFilter({ kind: "explore", hideMine: true }, alice);
+  const first = await getActivityFeed(alice, 2, undefined, filter);
+  expect(blockIds(first)).toEqual(bobs.slice(0, 2));
+
+  const second = await getActivityFeed(alice, 2, first[1].cursor, filter);
+  expect(blockIds(second)[0]).toBe(bobs[2]);
+});
+
+test("getActivityPage: a timeline is that person's blocks, newest first, page after page", async () => {
+  const channel = await createChannel({
+    title: "Timeline paging",
+    access: "public",
+    owned_by: USERS.bob.ownerId,
+  });
+  const other = await createChannel({
+    title: "Timeline paging, elsewhere",
+    access: "open",
+    owned_by: USERS.alice.ownerId,
+  });
+  await addChannelMemberByHandle(channel.id, USERS.alice.handle);
+  // Bob's adds alternate between two channels, so no run groups them, and
+  // Alice adds after every second one. Enough of Bob's to need a second page.
+  const specs: { by: string; channelId: number }[] = [];
+  for (let k = 0; k < ACTIVITY_PAGE + 3; k++) {
+    specs.push({ by: USERS.bob.id, channelId: k % 2 === 0 ? channel.id : other.id });
+    if (k % 2 === 1) specs.push({ by: USERS.alice.id, channelId: channel.id });
+  }
+  const ids = await stampedBlocks(specs);
+  const bobs = ids.filter((_, i) => specs[i].by === USERS.bob.id);
+
+  const anon = SIGNED_OUT;
+  const filter = feedFilter({ kind: "timeline", userId: USERS.bob.id }, anon);
+  const first = await getActivityPage(anon, undefined, filter);
+
+  // Blocks only — no channels created, no joins — and only Bob's.
+  expect(first.items.every((i) => i.kind === "block" && i.handle === USERS.bob.handle)).toBe(true);
+  expect(blockIds(first.items)).toEqual(bobs.slice(0, ACTIVITY_PAGE));
+  expect(first.hasMore).toBe(true);
+
+  const second = await getActivityPage(anon, first.nextCursor!, filter);
+  expect(blockIds(second.items)[0]).toBe(bobs[ACTIVITY_PAGE]);
+  expect(second.items.every((i) => i.handle === USERS.bob.handle)).toBe(true);
+});
+
+test("getActivityFeed: a private block never reaches someone else's timeline", async () => {
+  // Bob's private channel, which Alice is not in.
+  const secret = await createChannel({
+    title: "Bob's private timeline test",
+    access: "private",
+    owned_by: USERS.bob.ownerId,
+  });
+  // And one she is in.
+  const shared = await createChannel({
+    title: "Bob and Alice's private timeline test",
+    access: "private",
+    owned_by: USERS.bob.ownerId,
+  });
+  await addChannelMemberByHandle(shared.id, USERS.alice.handle);
+  const [secretBlock, sharedBlock] = await stampedBlocks([
+    { by: USERS.bob.id, channelId: secret.id },
+    { by: USERS.bob.id, channelId: shared.id },
+  ]);
+
+  const timeline = async (viewerId: string | null) => {
+    const viewer = await viewerScope(viewerId);
+    const filter = feedFilter({ kind: "timeline", userId: USERS.bob.id }, viewer);
+    return blockIds(await getActivityFeed(viewer, 500, undefined, filter));
+  };
+  const [asBob, asAlice, asAnon] = await Promise.all([
+    timeline(USERS.bob.id),
+    timeline(USERS.alice.id),
+    timeline(null),
+  ]);
+
+  // Signed out, and as someone outside the channel, it isn't there.
+  expect(asAnon).not.toContain(secretBlock);
+  expect(asAnon).not.toContain(sharedBlock);
+  expect(asAlice).not.toContain(secretBlock);
+  // The same rules as Explore otherwise: a member sees the channel she's in,
+  // and Bob sees his own.
+  expect(asAlice).toContain(sharedBlock);
+  expect(asBob).toContain(secretBlock);
+  expect(asBob).toContain(sharedBlock);
 });

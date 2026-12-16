@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AtSign, Bell, CheckCheck, Link2, MessageSquare, UserPlus } from "lucide-react";
+import { AtSign, Bell, CheckCheck, Link2, MessageSquare, RotateCw, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -138,6 +138,10 @@ export default function NotificationList({
     unread: { items: [], hasMore: initialUnreadCount > 0 },
   });
   const [loading, setLoading] = useState(false);
+  // The filter whose last page failed. While it's set that feed stops paging,
+  // so a broken connection doesn't retry on every observer callback; the
+  // reader retries. Per filter, so a failure in one doesn't stall the other.
+  const [failedFilter, setFailedFilter] = useState<Filter | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   // The database's count, not the loaded rows': 90 unread behind a 30-row page
   // has to read 90. Moves optimistically as rows are marked read.
@@ -149,8 +153,11 @@ export default function NotificationList({
   const shown = filter === "unread" ? feed.items.filter((n) => !n.read) : feed.items;
   const groups = groupByBucket(shown);
 
+  const failed = failedFilter === filter;
+
   const loadMore = async () => {
     setLoading(true);
+    setFailedFilter(null);
     try {
       const cur = feeds[filter];
       const next = await listNotificationsAction(
@@ -164,6 +171,9 @@ export default function NotificationList({
           hasMore: next.length === pageSize,
         },
       }));
+    } catch (e) {
+      console.error(e);
+      setFailedFilter(filter);
     } finally {
       setLoading(false);
     }
@@ -175,7 +185,7 @@ export default function NotificationList({
   // fetches its first page. The observer is off while a page is loading and
   // rebuilt once it lands, so a sentinel still in range asks again.
   const sentinelRef = useLoadMore(() => loadMore(), {
-    enabled: feed.hasMore && !loading,
+    enabled: feed.hasMore && !loading && !failed,
     resetKey: `${filter}:${feed.items.length}`,
   });
 
@@ -240,9 +250,20 @@ export default function NotificationList({
             <div ref={sentinelRef} className="flex justify-center py-4">
               {/* The spinner also stands in for the whole list while the first
                   page of a filter is on its way. */}
-              {loading || shown.length === 0 ? (
+              {failed ? null : loading || shown.length === 0 ? (
                 <GradientSpin cellSize={4} pattern="arrow-down" />
               ) : null}
+            </div>
+          ) : null}
+          {failed ? (
+            <div className="flex flex-col items-center gap-2 py-2 text-center" aria-live="polite">
+              <p className="text-sm text-muted-foreground">
+                Couldn&apos;t load more notifications.
+              </p>
+              <Button variant="outline" onClick={() => loadMore()}>
+                <RotateCw />
+                Try again
+              </Button>
             </div>
           ) : null}
         </div>

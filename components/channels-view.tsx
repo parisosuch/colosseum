@@ -152,8 +152,10 @@ export function ChannelsView({
 
   // Grow the window as a sentinel below the grid nears the bottom of the
   // scroll container, the way the channel board and the Explore feed page.
-  const sentinelRef = useLoadMore(() => {
-    if (hasMore && !cardsFailed) setWindowSize((n) => n + CHANNELS_PAGE);
+  // Off while a batch has failed; a successful retry turns it back on, and the
+  // fresh observer grows the window if the sentinel is still in range.
+  const sentinelRef = useLoadMore(() => setWindowSize((n) => n + CHANNELS_PAGE), {
+    enabled: hasMore && !cardsFailed,
   });
 
   return (

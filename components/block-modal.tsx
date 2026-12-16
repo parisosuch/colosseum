@@ -358,6 +358,7 @@ export default function BlockModal({
             onNext={onNext}
             hasPrev={hasPrev}
             hasNext={hasNext}
+            onClose={() => onOpenChange(false)}
           />
         ) : null}
       </DialogContent>
@@ -382,6 +383,7 @@ function BlockModalBody({
   onNext,
   hasPrev,
   hasNext,
+  onClose,
 }: {
   column: Column;
   isOwner: boolean;
@@ -397,6 +399,7 @@ function BlockModalBody({
   onNext: () => void;
   hasPrev: boolean;
   hasNext: boolean;
+  onClose: () => void;
 }) {
   const [title, setTitle] = useState(column.title ?? "");
   const [description, setDescription] = useState(column.description ?? "");
@@ -853,7 +856,9 @@ function BlockModalBody({
               ) : null}
               {/* Saving is per user, so it needs a session; a share-link visitor
                   is reading through a token, not their own access. */}
-              {viewerId && !share ? <SaveBlockButton key={column.id} columnId={column.id} /> : null}
+              {viewerId && !share ? (
+                <SaveBlockButton key={column.id} columnId={column.id} onViewSaved={onClose} />
+              ) : null}
               {canShare ? (
                 <>
                   <Tooltip>

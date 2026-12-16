@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Bookmark } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { ArrowRight, Bookmark } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -19,8 +19,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 // none of the modal's callers have to thread that through; the parent keys it
 // by block id, which re-asks on prev/next. Disabled until the answer is in, so
 // a click can't act on a guess.
-export function SaveBlockButton({ columnId }: { columnId: number }) {
+//
+// `onViewSaved` closes whatever the button sits in when the toast's "View
+// saved" is pressed on /saved itself, where there is nowhere to navigate.
+export function SaveBlockButton({
+  columnId,
+  onViewSaved,
+}: {
+  columnId: number;
+  onViewSaved?: () => void;
+}) {
   const router = useRouter();
+  const pathname = usePathname();
   const [saved, setSaved] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -48,7 +58,26 @@ export function SaveBlockButton({ columnId }: { columnId: number }) {
       if (next) {
         await saveBlockAction(columnId);
         toast("Saved for later", {
-          action: { label: "View saved", onClick: () => router.push("/saved") },
+          action: {
+            label: (
+              <>
+                View saved
+                <ArrowRight aria-hidden />
+              </>
+            ),
+            onClick: () => {
+              // Already on /saved, pushing it does nothing: close the modal and
+              // refresh the list so the new save shows. Anywhere else the
+              // navigation unmounts the modal, and closing it first would let
+              // the channel board's URL sync push its own entry over ours.
+              if (pathname === "/saved") {
+                onViewSaved?.();
+                router.refresh();
+              } else {
+                router.push("/saved");
+              }
+            },
+          },
         });
       } else {
         await unsaveBlockAction(columnId);

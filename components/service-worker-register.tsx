@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 // Registers the service worker (public/sw.js) once, in production only — a SW in
-// dev fights Turbopack's HMR and caches half-built assets. Renders nothing.
+// dev fights HMR and caches half-built assets. Renders nothing.
 export function ServiceWorkerRegister() {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") return;

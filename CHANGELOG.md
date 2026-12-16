@@ -4,6 +4,31 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-16
+
+### Added
+
+- Pull request previews can start with the dev fixtures loaded. Setting
+  `SEED_ON_BOOT=true` seeds the database after migrations, and the seed is
+  skipped on any database that already holds a real user. It is meant for
+  throwaway preview instances only. A `compose.coolify.yaml` runs the same
+  stack without host port bindings, so previews don't collide with
+  production.
+
+### Changed
+
+- Colosseum now runs on Next.js 16.5. Production builds use Turbopack, and the
+  sign-in gate in front of pages runs on Node.
+
+### Fixed
+
+- Comments no longer need a workaround to load when a block opens during
+  navigation, because the newer Next.js router no longer drops the request.
+- Images and embeds on channel boards start loading about 1200px before they
+  scroll into view, instead of once they are on screen.
+- A long channel board's scroll height no longer shrinks by a row each time
+  new cards render while you scroll.
+
 ## [1.15.2] - 2026-12-16
 
 ### Fixed

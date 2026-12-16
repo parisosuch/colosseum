@@ -2,6 +2,8 @@
 // Kept db-free so client components (onboarding, profile editor) can import them
 // without pulling the server-only Drizzle client into their bundle.
 
+import { isReservedHandle } from "@/lib/reserved-handles";
+
 // Handles appear in URLs (/{handle}) and must be unique, so keep them to a
 // predictable shape: lowercase letters, numbers, underscores and hyphens.
 export const HANDLE_MIN_LENGTH = 3;
@@ -31,12 +33,20 @@ export function sanitizeHandleInput(input: string): string {
 }
 
 // Returns null when the handle is valid, otherwise a human-readable reason.
+//
+// Every path that sets a handle (onboarding, the profile editor, group
+// creation, the REST API and MCP) runs this on the server, so the reserved
+// check here is the one that holds. Accounts that already hold a reserved
+// handle keep it; only taking one is refused.
 export function validateHandle(handle: string): string | null {
   if (handle.length < HANDLE_MIN_LENGTH) {
     return `Handle must be at least ${HANDLE_MIN_LENGTH} characters.`;
   }
   if (handle.length > HANDLE_MAX_LENGTH) {
     return `Handle must be at most ${HANDLE_MAX_LENGTH} characters.`;
+  }
+  if (isReservedHandle(handle)) {
+    return "That handle is reserved. Choose a different one.";
   }
   if (!HANDLE_PATTERN.test(handle)) {
     return "Handle can only contain lowercase letters, numbers, hyphens, and underscores.";

@@ -5,22 +5,26 @@ import Link from "next/link";
 import { RotateCw } from "lucide-react";
 
 import { loadMoreActivity } from "@/app/explore/actions";
+import type { FeedScope } from "@/lib/colosseum/activity";
 import { GradientSpin } from "@/components/gradient-spin";
 import { Button } from "@/components/ui/button";
 import { createPageGate } from "@/components/explore-pager";
 import { useLoadMore } from "@/components/use-load-more";
 
-// Infinite scroll for the Explore feed. Renders as flex siblings of the initial
+// Infinite scroll for the Explore feed and a profile's Timeline. Renders as flex siblings of the initial
 // rows (so they share the container's gap), appending each server-rendered page
 // as an IntersectionObserver sentinel nears the viewport and advancing the
 // cursor. Mirrors the channel board's sentinel-based paging.
 export function ExploreLoadMore({
   initialCursor,
   initialHasMore,
+  scope,
   signedIn,
 }: {
   initialCursor: string | null;
   initialHasMore: boolean;
+  // Which feed this pages through, passed back to the action with each cursor.
+  scope: FeedScope;
   // Gates the onward link at the end of the feed: /users is behind the login
   // gate, and Explore itself is public.
   signedIn: boolean;
@@ -47,7 +51,7 @@ export function ExploreLoadMore({
     setLoading(true);
     let ok = false;
     try {
-      const res = await loadMoreActivity(cursor);
+      const res = await loadMoreActivity(cursor, scope);
       setPages((prev) => [...prev, res.rows]);
       setCursor(res.nextCursor);
       setHasMore(res.hasMore);
@@ -94,8 +98,10 @@ export function ExploreLoadMore({
           than as a page that quietly stopped loading. */}
       {!hasMore && !loading && !failed ? (
         <div className="flex flex-col items-center gap-2 text-center">
-          <p className="text-sm text-muted-foreground">You&apos;re all caught up.</p>
-          {signedIn ? (
+          <p className="text-sm text-muted-foreground">
+            {scope.kind === "timeline" ? "That\u2019s everything." : "You\u2019re all caught up."}
+          </p>
+          {signedIn && scope.kind === "explore" ? (
             <Link href="/users" className="text-sm underline underline-offset-4">
               See how everyone here is connected
             </Link>

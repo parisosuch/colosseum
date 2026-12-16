@@ -4,6 +4,21 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.2] - 2026-12-16
+
+### Fixed
+
+- Page screenshots load pages that open plain `ws://` connections. The
+  screenshot proxy sent port 80 tunnels to port 443.
+- Restoring an old canvas version no longer gets refused when that version
+  stored a rotation, and undoing the delete of such an element no longer
+  disconnects the editor. Stored rotations are zeroed when a canvas loads, so
+  comment pins on those elements move once to where the element is drawn.
+- Explore, channel boards, the channels list and notifications start loading
+  the next page about 600px before the end, instead of once the end is on
+  screen. Notifications show a "Try again" button after a failed page instead
+  of retrying in a loop.
+
 ## [1.15.1] - 2026-12-14
 
 ### Security

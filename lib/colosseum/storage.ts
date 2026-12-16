@@ -54,9 +54,14 @@ interface Backend {
 
 const STORAGE_DIR = process.env.STORAGE_DIR ?? "./data/storage";
 
+// Where `key` lives on disk. The directory comes from env at runtime, so the
+// build's file tracer can't scope it and would otherwise warn that every call
+// below pulls the whole project into the trace.
+const objectPath = (key: string) => path.join(/* turbopackIgnore: true */ STORAGE_DIR, key);
+
 const localBackend: Backend = {
   async putObject(key, data) {
-    const dest = path.join(STORAGE_DIR, key);
+    const dest = objectPath(key);
     await mkdir(path.dirname(dest), { recursive: true });
     // temp + atomic rename so a reader never sees a partial file.
     const tmp = `${dest}.tmp-${randomUUID()}`;
@@ -64,7 +69,7 @@ const localBackend: Backend = {
     await rename(tmp, dest);
   },
   async getObject(key, range) {
-    const dest = path.join(STORAGE_DIR, key);
+    const dest = objectPath(key);
     const s = await stat(dest).catch(() => null);
     if (!s) {
       return null;
@@ -80,17 +85,17 @@ const localBackend: Backend = {
     };
   },
   async objectSize(key) {
-    const s = await stat(path.join(STORAGE_DIR, key)).catch(() => null);
+    const s = await stat(objectPath(key)).catch(() => null);
     return s ? s.size : null;
   },
   getBytes(key) {
-    return readFile(path.join(STORAGE_DIR, key)).catch(() => null);
+    return readFile(objectPath(key)).catch(() => null);
   },
   async objectExists(key) {
-    return (await stat(path.join(STORAGE_DIR, key)).catch(() => null)) !== null;
+    return (await stat(objectPath(key)).catch(() => null)) !== null;
   },
   async deleteObject(key) {
-    await unlink(path.join(STORAGE_DIR, key)).catch(() => {});
+    await unlink(objectPath(key)).catch(() => {});
   },
   publicUrl() {
     return null;

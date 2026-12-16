@@ -5,7 +5,7 @@ columns. Next.js (App Router) + Postgres via Drizzle + Better Auth.
 
 ## Stack
 
-- **Next.js 15** App Router, React, TypeScript
+- **Next.js 16** App Router, React, TypeScript
 - **Postgres** via **Drizzle** (`lib/db/`); migrations in `drizzle/`;
   authorization enforced in app code (the connection bypasses RLS)
 - **Better Auth** in-process (`lib/auth.ts`, client `lib/auth-client.ts`)

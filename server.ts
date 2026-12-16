@@ -31,7 +31,7 @@ if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
 // listener it attaches, on the first request, to the server it's given or the
 // one it finds through that request's socket. In production that listener
 // closes every socket it doesn't recognise, /realtime included, and
-// `getUpgradeHandler()` is an empty function in Next 15. So Next gets a relay
+// `getUpgradeHandler()` is still an empty function in Next 16. So Next gets a relay
 // emitter as its server, and the upgrade handler below re-emits on it only what
 // the canvas doesn't take.
 const nextUpgrades = new EventEmitter();

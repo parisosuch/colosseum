@@ -2,7 +2,8 @@ import { beforeAll, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 
 import { db } from "@/lib/db";
-import { savedBlock } from "@/lib/db/schema";
+import { column, savedBlock } from "@/lib/db/schema";
+import type { SavedQuery, SavedSort } from "@/lib/saved-query";
 import { seed, USERS } from "@/scripts/seed";
 import { createChannel, updateChannel, viewerScope, type ViewerScope } from "./channel";
 import { deleteColumn, uploadTextColumn } from "./column";
@@ -114,7 +115,7 @@ test("pages through every save exactly once, with hasMore false on the last page
   let before: string | undefined;
   const pages: boolean[] = [];
   for (let guard = 0; guard < 10; guard++) {
-    const page = await listSavedBlocks(bob, before, 2);
+    const page = await listSavedBlocks(bob, { before, limit: 2 });
     seen.push(...page.items.map((i) => i.column.id));
     pages.push(page.hasMore);
     if (!page.hasMore) {
@@ -137,8 +138,8 @@ test("saves that share an instant still page without gaps or repeats", async () 
     .insert(savedBlock)
     .values(blocks.map((b) => ({ user_id: USERS.bob.id, column_id: b.id, created_at: at })));
 
-  const first = await listSavedBlocks(bob, undefined, 2);
-  const second = await listSavedBlocks(bob, first.nextCursor!, 2);
+  const first = await listSavedBlocks(bob, { limit: 2 });
+  const second = await listSavedBlocks(bob, { before: first.nextCursor!, limit: 2 });
   const ids = [...first.items, ...second.items].map((i) => i.column.id);
 
   expect(second.hasMore).toBe(false);
@@ -201,4 +202,191 @@ test("signed out, nothing saves and nothing lists", async () => {
   expect(await saveBlock(signedOut, block.id)).toBe(false);
   expect(await isBlockSaved(signedOut, block.id)).toBe(false);
   expect((await listSavedBlocks(signedOut)).items).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// Search, type filter and sort. One shared set of saves: five blocks of mixed
+// types, made at known times, saved in an order that differs from both the
+// creation order and the title order, so every sort is distinguishable.
+// ---------------------------------------------------------------------------
+
+type Fixture = { key: string; id: number };
+let mixed: Record<string, Fixture>;
+
+async function mixedSaves() {
+  await clearSaves(USERS.bob.id);
+  const ch = await createChannel({
+    title: "Mixed",
+    access: "public",
+    owned_by: USERS.alice.ownerId,
+  });
+  const make = async (
+    key: string,
+    values: Partial<typeof column.$inferInsert> & { type: (typeof column.$inferInsert)["type"] },
+    addedAt: string,
+  ) => {
+    const [row] = await db
+      .insert(column)
+      .values({
+        ...values,
+        created_by: USERS.alice.id,
+        channel_id: ch.id,
+        created_at: new Date(addedAt),
+      })
+      .returning({ id: column.id });
+    return { key, id: row.id };
+  };
+  const blocks = [
+    await make(
+      "note",
+      { type: "text", title: "Banana notes", text: "plain words" },
+      "2026-01-03T00:00:00Z",
+    ),
+    await make(
+      "link",
+      { type: "url", title: "Cherry site", url: "https://zebra.example/page" },
+      "2026-01-01T00:00:00Z",
+    ),
+    await make(
+      "tube",
+      { type: "youtube", title: "Apple video", url: "https://youtube.com/watch?v=x" },
+      "2026-01-05T00:00:00Z",
+    ),
+    await make(
+      "pic",
+      { type: "image", description: "a zebra in the grass", image: "https://img.example/a.png" },
+      "2026-01-02T00:00:00Z",
+    ),
+    await make(
+      "doc",
+      { type: "pdf", title: "Durian paper", text: "about zebras" },
+      "2026-01-04T00:00:00Z",
+    ),
+  ];
+  // Saved: doc, pic, note, tube, link (link newest).
+  const savedOrder = ["doc", "pic", "note", "tube", "link"];
+  for (const [i, key] of savedOrder.entries()) {
+    const b = blocks.find((x) => x.key === key)!;
+    await db.insert(savedBlock).values({
+      user_id: USERS.bob.id,
+      column_id: b.id,
+      created_at: new Date(Date.UTC(2026, 5, 1, 0, 0, i)),
+    });
+  }
+  mixed = Object.fromEntries(blocks.map((b) => [b.key, b]));
+}
+
+const keysFor = async (query: Partial<SavedQuery>) => {
+  const byId = new Map(Object.values(mixed).map((b) => [b.id, b.key]));
+  return (await listSavedBlocks(bob, { query })).items.map((i) => byId.get(i.column.id));
+};
+
+test("search matches title, text, description and source url, case-insensitively", async () => {
+  await mixedSaves();
+  expect(await keysFor({ q: "banana" })).toEqual(["note"]);
+  expect(await keysFor({ q: "PLAIN WORDS" })).toEqual(["note"]);
+  // url (link), description (pic) and text (doc) all mention zebra.
+  expect(await keysFor({ q: "zebra" })).toEqual(["link", "pic", "doc"]);
+  expect(await keysFor({ q: "nothing like this" })).toEqual([]);
+  // LIKE wildcards are literal, as on the channel board.
+  expect(await keysFor({ q: "%" })).toEqual([]);
+});
+
+test("each type filter keeps its group of types", async () => {
+  await mixedSaves();
+  expect(await keysFor({ type: "text" })).toEqual(["note"]);
+  // Links cover every kind a pasted URL becomes, youtube included.
+  expect(await keysFor({ type: "url" })).toEqual(["link", "tube"]);
+  expect(await keysFor({ type: "image" })).toEqual(["pic"]);
+  expect(await keysFor({ type: "pdf" })).toEqual(["doc"]);
+  expect(await keysFor({ type: "video" })).toEqual([]);
+  expect(await keysFor({ type: "channel" })).toEqual([]);
+  expect(await keysFor({ type: "all" })).toHaveLength(5);
+});
+
+test("search and type filter combine", async () => {
+  await mixedSaves();
+  expect(await keysFor({ q: "zebra", type: "url" })).toEqual(["link"]);
+});
+
+test("each sort orders the list", async () => {
+  await mixedSaves();
+  const orders: Record<SavedSort, string[]> = {
+    saved_newest: ["link", "tube", "note", "pic", "doc"],
+    saved_oldest: ["doc", "pic", "note", "tube", "link"],
+    added_newest: ["tube", "doc", "note", "pic", "link"],
+    added_oldest: ["link", "pic", "note", "doc", "tube"],
+    // Untitled (pic) last.
+    title_az: ["tube", "note", "link", "doc", "pic"],
+  };
+  for (const [sort, expected] of Object.entries(orders)) {
+    expect({ sort, keys: await keysFor({ sort: sort as SavedSort }) }).toEqual({
+      sort,
+      keys: expected,
+    });
+  }
+});
+
+test("every sort pages without repeats or gaps", async () => {
+  await mixedSaves();
+  for (const sort of ["saved_oldest", "added_newest", "added_oldest", "title_az"] as SavedSort[]) {
+    const whole = (await listSavedBlocks(bob, { query: { sort } })).items.map((i) => i.column.id);
+    const paged: number[] = [];
+    let before: string | undefined;
+    for (let guard = 0; guard < 10; guard++) {
+      const page = await listSavedBlocks(bob, { query: { sort }, before, limit: 2 });
+      paged.push(...page.items.map((i) => i.column.id));
+      if (!page.hasMore) break;
+      before = page.nextCursor!;
+    }
+    expect({ sort, paged }).toEqual({ sort, paged: whole });
+  }
+});
+
+test("titles that tie page by id under title A-Z", async () => {
+  await clearSaves(USERS.bob.id);
+  const ids = [];
+  for (let i = 0; i < 5; i++) {
+    const { block } = await aliceBlock("public", `same ${i}`);
+    await db.update(column).set({ title: "Same" }).where(eq(column.id, block.id));
+    await saveBlock(bob, block.id);
+    ids.push(block.id);
+  }
+  const paged: number[] = [];
+  let before: string | undefined;
+  for (let guard = 0; guard < 10; guard++) {
+    const page = await listSavedBlocks(bob, { query: { sort: "title_az" }, before, limit: 2 });
+    paged.push(...page.items.map((i) => i.column.id));
+    if (!page.hasMore) break;
+    before = page.nextCursor!;
+  }
+  expect(paged).toEqual([...ids].sort((a, b) => a - b));
+});
+
+test("a cursor from another sort ends the list instead of restarting it", async () => {
+  await mixedSaves();
+  const first = await listSavedBlocks(bob, { limit: 2 });
+  const other = await listSavedBlocks(bob, {
+    query: { sort: "title_az" },
+    before: first.nextCursor!,
+  });
+  expect(other.items).toEqual([]);
+  expect(other.hasMore).toBe(false);
+  expect((await listSavedBlocks(bob, { before: "garbage" })).items).toEqual([]);
+});
+
+test("visibility still applies under search, filter and sort", async () => {
+  await clearSaves(USERS.bob.id);
+  const open = await aliceBlock("public", "zebra visible");
+  const hidden = await aliceBlock("public", "zebra hidden");
+  await saveBlock(bob, open.block.id);
+  await saveBlock(bob, hidden.block.id);
+  await updateChannel(hidden.ch.id, { title: hidden.ch.title, access: "private" });
+
+  for (const sort of ["saved_newest", "added_oldest", "title_az"] as SavedSort[]) {
+    const ids = (
+      await listSavedBlocks(bob, { query: { q: "zebra", type: "text", sort } })
+    ).items.map((i) => i.column.id);
+    expect(ids).toEqual([open.block.id]);
+  }
 });

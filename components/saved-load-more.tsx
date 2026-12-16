@@ -4,6 +4,7 @@ import { Suspense, useRef, useState, type ReactNode } from "react";
 import { RotateCw } from "lucide-react";
 
 import { loadMoreSaved } from "@/app/saved/actions";
+import type { SavedQuery } from "@/lib/saved-query";
 import { GradientSpin } from "@/components/gradient-spin";
 import { Button } from "@/components/ui/button";
 import { createPageGate } from "@/components/explore-pager";
@@ -15,9 +16,13 @@ import { useLoadMore } from "@/components/use-load-more";
 export function SavedLoadMore({
   initialCursor,
   initialHasMore,
+  query,
 }: {
   initialCursor: string | null;
   initialHasMore: boolean;
+  // The search, type and sort the first page was read under. The parent keys
+  // this component by it, so a new query starts paging over.
+  query: SavedQuery;
 }) {
   const [pages, setPages] = useState<ReactNode[]>([]);
   const [cursor, setCursor] = useState(initialCursor);
@@ -38,7 +43,7 @@ export function SavedLoadMore({
     setLoading(true);
     let ok = false;
     try {
-      const res = await loadMoreSaved(cursor);
+      const res = await loadMoreSaved(cursor, query);
       setPages((prev) => [...prev, res.rows]);
       setCursor(res.nextCursor);
       setHasMore(res.hasMore);

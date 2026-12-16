@@ -27,6 +27,15 @@ test("isHandleAvailable counts a group's handle as taken", async () => {
   expect(await isHandleAvailable(handle)).toBe(false);
 });
 
+test("a reserved handle is neither available nor creatable as a group", async () => {
+  // /explore is a page, so a profile there could never be reached.
+  expect(await isHandleAvailable("explore")).toBeNull();
+  expect(await isHandleAvailable("Settings")).toBeNull();
+  expect(
+    createGroup({ handle: "Groups", name: "Shadow", created_by: USERS.bob.id }),
+  ).rejects.toThrow("reserved");
+});
+
 test("updateProfile edits the bio without disturbing the handle", async () => {
   const before = (await getUserProfile(USERS.alice.id))!;
   const after = await updateProfile(USERS.alice.id, before, { about: "collects type specimens" });

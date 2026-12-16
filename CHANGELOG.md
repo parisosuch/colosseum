@@ -4,6 +4,17 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.2] - 2026-12-16
+
+### Fixed
+
+- Handles that match a top-level page (`explore`, `groups`, `settings`,
+  `admin`, `saved` and the rest) can no longer be taken. Profiles live at
+  `/{handle}`, and the page always won, so an account or group holding one of
+  these was unreachable. Onboarding, the profile editor, group creation, the
+  REST API and MCP refuse them in any letter case. Accounts that already hold
+  one keep it.
+
 ## [1.16.1] - 2026-12-16
 
 ### Fixed

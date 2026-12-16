@@ -36,7 +36,9 @@ export function EditProfileForm({ profile }: { profile: UserProfile }) {
       // The server actions below resolve the caller from their session; no
       // client-side auth check is needed here.
       const normalized = normalizeHandle(handle);
-      const validationError = validateHandle(normalized);
+      // Only a changed handle is checked, so an account that already holds a
+      // handle reserved since it was taken can still edit the rest.
+      const validationError = normalized !== profile.handle ? validateHandle(normalized) : null;
       if (validationError) {
         toast.error(validationError);
         return;

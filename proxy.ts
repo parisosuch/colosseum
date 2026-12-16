@@ -4,10 +4,10 @@ import { logInfo } from "@/lib/log";
 import { NEXT_PARAM, safeNextPath } from "@/lib/next-path";
 
 // Optimistic auth gate for routes that require a signed-in user: only checks
-// that a session cookie exists (no DB lookup in middleware). The protected
+// that a session cookie exists (no DB lookup in the proxy). The protected
 // pages verify the session for real and redirect themselves, so a forged
 // cookie gets no further than a login redirect one hop later.
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // The REST API and the screenshot route authenticate themselves (bearer

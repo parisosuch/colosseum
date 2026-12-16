@@ -54,6 +54,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import TagInput from "@/components/tag-input";
 import { useShare } from "@/components/share-context";
+import { SaveBlockButton } from "@/components/save-block-button";
 
 type BlockModalProps = {
   // The block to show, or null when nothing is open. The channel board owns this.
@@ -850,6 +851,9 @@ function BlockModalBody({
                   Save
                 </Button>
               ) : null}
+              {/* Saving is per user, so it needs a session; a share-link visitor
+                  is reading through a token, not their own access. */}
+              {viewerId && !share ? <SaveBlockButton key={column.id} columnId={column.id} /> : null}
               {canShare ? (
                 <>
                   <Tooltip>

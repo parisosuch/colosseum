@@ -15,7 +15,7 @@ import { FeedBlockModal } from "@/components/feed-block-modal";
 import { HideMineToggle } from "@/components/hide-mine-toggle";
 
 // The focal card: a large square framing the block/channel/avatar.
-const FOCAL_CARD =
+export const FOCAL_CARD =
   "aspect-square w-full overflow-hidden rounded-lg border bg-card transition-colors group-hover:border-foreground/30";
 
 // Feed cards load their image eagerly until this many rows in; the rest wait

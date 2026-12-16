@@ -26,6 +26,12 @@ export type CommentFetcher = (columnId: number) => Promise<Comment[]>;
 // next view rather than the next page load.
 export const COMMENTS_FRESH_MS = 15_000;
 
+// How long an in-flight request may be shared. A request that never settles
+// (one the router dropped, see `nextTask` below) would otherwise pin its block
+// on "Loading…" for the rest of the session, since every later mount would
+// join it. Past this age a mount starts its own request instead.
+export const COMMENTS_IN_FLIGHT_MS = 10_000;
+
 // Most threads to retain. Scrolling a large channel and opening blocks as you
 // go would otherwise keep one array per block visited for the whole session.
 export const COMMENTS_CACHE_LIMIT = 64;
@@ -45,16 +51,26 @@ export type CommentCache = {
 };
 
 export function createCommentCache(
-  options: { freshMs?: number; limit?: number; now?: () => number } = {},
+  options: {
+    freshMs?: number;
+    inFlightMs?: number;
+    limit?: number;
+    now?: () => number;
+    // Runs before each request's fetcher is called. The request is registered
+    // as in flight straight away either way, so it is still shared.
+    schedule?: () => Promise<void>;
+  } = {},
 ): CommentCache {
   const freshMs = options.freshMs ?? COMMENTS_FRESH_MS;
+  const inFlightMs = options.inFlightMs ?? COMMENTS_IN_FLIGHT_MS;
   const limit = options.limit ?? COMMENTS_CACHE_LIMIT;
   const now = options.now ?? Date.now;
+  const schedule = options.schedule;
 
   // Insertion-ordered, and every access re-inserts, so the first key is always
   // the least recently used one — that's what gets dropped at the bound.
   const entries = new Map<number, Entry>();
-  const inFlight = new Map<number, Promise<Comment[]>>();
+  const inFlight = new Map<number, { request: Promise<Comment[]>; startedAt: number }>();
 
   const touch = (columnId: number): Entry | undefined => {
     const entry = entries.get(columnId);
@@ -86,19 +102,19 @@ export function createCommentCache(
       }
 
       const running = inFlight.get(columnId);
-      if (running) return running;
+      if (running && now() - running.startedAt < inFlightMs) return running.request;
 
       // A failed fetch stores nothing: the caller falls back to whatever it
       // already has, and the next mount tries again.
-      const request = fetcher(columnId)
+      const request = (schedule ? schedule().then(() => fetcher(columnId)) : fetcher(columnId))
         .then((comments) => {
           store(columnId, comments);
           return comments;
         })
         .finally(() => {
-          if (inFlight.get(columnId) === request) inFlight.delete(columnId);
+          if (inFlight.get(columnId)?.request === request) inFlight.delete(columnId);
         });
-      inFlight.set(columnId, request);
+      inFlight.set(columnId, { request, startedAt: now() });
       return request;
     },
 
@@ -121,7 +137,21 @@ export function createCommentCache(
 // So the cache is browser-only: outside the browser reads return null, writes
 // are dropped, and `fetchComments` just calls the fetcher, exactly as
 // ColumnComments did before this cache existed.
-const cache = createCommentCache();
+//
+// The fetchers are server actions, and the browser cache calls them a task
+// later than asked. Next's router runs server actions through the same queue
+// as its navigations, and the board's history.pushState when a block opens is
+// one of those (a "restore"). A restore marks the pending action discarded and
+// carries on from it, but the queue's tail pointer still names the discarded
+// action, so a server action dispatched before the restore settles is chained
+// onto that dead node and never sent. Its promise never settles. Opening a
+// block from the board does exactly that: the neighbour warm is pending, the
+// URL is pushed, and the panel mounts in the same task and asks for its
+// thread. Starting each request in a task of its own puts it after the restore
+// has settled.
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+const cache = createCommentCache({ schedule: nextTask });
 
 const inBrowser = () => typeof window !== "undefined";
 

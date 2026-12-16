@@ -495,6 +495,118 @@ test("an update that creates a top-level type the doc doesn't define is refused"
   expect(elementsOf(stored).has("fine")).toBe(true);
 });
 
+// An element the way the canvas writes one, rotation included.
+function addShape(doc: Y.Doc, id: string, rotation: number) {
+  const el = new Y.Map<unknown>();
+  for (const [k, v] of Object.entries({ type: "rect", x: 0, y: 0, w: 10, h: 10, rotation })) {
+    el.set(k, v);
+  }
+  elementsOf(doc).set(id, el);
+}
+
+async function storedDoc(): Promise<Y.Doc> {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, (await storedRow())!.doc);
+  return doc;
+}
+
+test("an edit that turns an element is refused, and rotation 0 still goes through", async () => {
+  harness = await start();
+  const writer = connect("write");
+  await synced(writer.provider);
+  addShape(writer.doc, "flat", 0);
+  // Overwriting with 0 again, and moving it, are fine.
+  elementsOf(writer.doc).get("flat")!.set("rotation", 0);
+  elementsOf(writer.doc).get("flat")!.set("x", 40);
+  await sleep(100);
+  expect(writer.closes).toEqual([]);
+
+  elementsOf(writer.doc).get("flat")!.set("rotation", 45);
+  await waitFor(() => writer.closes.includes(CLOSE_EDIT_REFUSED), "the refusal");
+  expect(writer.refusals).toEqual(["invalid"]);
+
+  const reader = connect("read");
+  await synced(reader.provider);
+  expect(elementsOf(reader.doc).get("flat")!.toJSON()).toMatchObject({ x: 40, rotation: 0 });
+});
+
+test("an element created already turned is refused, in one update or several", async () => {
+  harness = await start();
+  const one = connect("write");
+  await synced(one.provider);
+  addShape(one.doc, "turned", 90);
+  await waitFor(() => one.closes.includes(CLOSE_EDIT_REFUSED), "the first refusal");
+  expect(one.refusals).toEqual(["invalid"]);
+
+  // Created flat and turned before the server hears of either: the turn is an
+  // overwrite whose key is only known from the earlier item in the same update.
+  const offline = new Y.Doc();
+  addShape(offline, "sneaky", 0);
+  elementsOf(offline).get("sneaky")!.set("rotation", -30);
+  const two = connect("write", channelId, offline);
+  await waitFor(() => two.closes.includes(CLOSE_EDIT_REFUSED), "the second refusal");
+  expect(two.refusals).toEqual(["invalid"]);
+
+  const reader = connect("read");
+  await synced(reader.provider);
+  expect(elementsOf(reader.doc).size).toBe(0);
+});
+
+test("a turn sent ahead of the update it builds on is refused and never lands", async () => {
+  // Sent early, Yjs would park the turn and apply it once the update it builds
+  // on arrived, past the check.
+  const client = new Y.Doc();
+  const updates: Uint8Array[] = [];
+  client.on("update", (u: Uint8Array) => updates.push(u));
+  addShape(client, "a", 0);
+  elementsOf(client).get("a")!.set("rotation", 0);
+  elementsOf(client).get("a")!.set("rotation", 45);
+  const [create, rot0, rot45] = updates;
+  harness = await start();
+  const early = await rawSocket(`${channelId}?as=write`);
+  early.socket.write(frame(syncMessage(2, create)));
+  early.socket.write(frame(syncMessage(2, rot45)));
+  await waitFor(() => early.closeCode() === CLOSE_EDIT_REFUSED, "the refusal");
+
+  const late = await rawSocket(`${channelId}?as=write`);
+  late.socket.write(frame(syncMessage(2, rot0)));
+  await sleep(200);
+  expect(late.closeCode()).toBe(null);
+  const reader = connect("read");
+  await synced(reader.provider);
+  expect(elementsOf(reader.doc).get("a")!.get("rotation")).toBe(0);
+});
+
+test("a rotation the stored doc already holds doesn't get a client refused", async () => {
+  // Written before the server refused rotation. A client resending it changes
+  // nothing, so it isn't held against the client.
+  const old = new Y.Doc();
+  addShape(old, "legacy", 30);
+  const update = Y.encodeStateAsUpdate(old);
+  await storeDoc(update);
+  harness = await start();
+  const resender = await rawSocket(`${channelId}?as=write`);
+  resender.socket.write(frame(syncMessage(2, update)));
+  await sleep(200);
+  expect(resender.closeCode()).toBe(null);
+
+  // Editing the element's other fields is fine too.
+  const writer = connect("write");
+  await synced(writer.provider);
+  elementsOf(writer.doc).get("legacy")!.set("x", 5);
+  await waitFor(() => harness!.faults.saves > 0, "a save");
+  await sleep(100);
+  expect(writer.closes).toEqual([]);
+  expect(
+    elementsOf(await storedDoc())
+      .get("legacy")!
+      .toJSON(),
+  ).toMatchObject({
+    x: 5,
+    rotation: 30,
+  });
+});
+
 test("a writer over its byte budget is dropped and resyncs without losing edits", async () => {
   harness = await start({
     limits: { byteBurst: 100 * 1024, bytesPerSecond: 10 * 1024, writerMessageBytes: 256 * 1024 },

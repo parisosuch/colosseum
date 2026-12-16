@@ -577,9 +577,10 @@ test("a turn sent ahead of the update it builds on is refused and never lands", 
   expect(elementsOf(reader.doc).get("a")!.get("rotation")).toBe(0);
 });
 
-test("a rotation the stored doc already holds doesn't get a client refused", async () => {
-  // Written before the server refused rotation. A client resending it changes
-  // nothing, so it isn't held against the client.
+test("a rotation the stored doc already holds is zeroed on load, and resending it isn't refused", async () => {
+  // Written before the server refused rotation. The room zeroes it when it
+  // loads. A client resending the old items changes nothing, so it isn't held
+  // against the client.
   const old = new Y.Doc();
   addShape(old, "legacy", 30);
   const update = Y.encodeStateAsUpdate(old);
@@ -603,7 +604,32 @@ test("a rotation the stored doc already holds doesn't get a client refused", asy
       .toJSON(),
   ).toMatchObject({
     x: 5,
-    rotation: 30,
+    rotation: 0,
+  });
+});
+
+test("undoing the delete of an element stored with a rotation doesn't get the writer refused", async () => {
+  // Undo re-creates a deleted element from the fields it had, as new items. Had
+  // the room kept the stored 30, the undo would write it again and be refused.
+  const old = new Y.Doc();
+  addShape(old, "legacy", 30);
+  await storeDoc(Y.encodeStateAsUpdate(old));
+  harness = await start();
+  const writer = connect("write");
+  await synced(writer.provider);
+  const undo = new Y.UndoManager(elementsOf(writer.doc));
+  elementsOf(writer.doc).delete("legacy");
+  undo.undo();
+  expect(elementsOf(writer.doc).get("legacy")!.get("rotation")).toBe(0);
+  await sleep(200);
+  expect(writer.closes).toEqual([]);
+  expect(writer.refusals).toEqual([]);
+  // A refused undo would leave the room with the delete alone.
+  const reader = connect("read");
+  await synced(reader.provider);
+  expect(elementsOf(reader.doc).get("legacy")?.toJSON()).toMatchObject({
+    type: "rect",
+    rotation: 0,
   });
 });
 

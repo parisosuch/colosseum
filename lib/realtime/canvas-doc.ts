@@ -47,7 +47,8 @@ export type BaseElement = {
   // the renderer will apply it. A frame or group turns its children with it,
   // since their x/y are in its space. Nothing draws or edits rotation yet;
   // canvas threads already follow it (threadPosition in canvas-threads.ts), so
-  // the realtime server refuses an edit that sets it to anything but 0.
+  // the realtime server refuses an edit that sets it to anything but 0 and
+  // zeroes it on load and restore (zeroRotations below).
   rotation: number;
   // The frame or group this element sits in; null at the top level. Parent
   // links are what make the layer tree.
@@ -160,4 +161,24 @@ export function removeBlockElements(
     }, origin);
   }
   return doomed.length;
+}
+
+// Set `rotation` back to 0 on every element that holds anything else. Returns
+// how many changed. The realtime server refuses an edit that sets a non-zero
+// rotation, but docs and versions written before it did can still hold one.
+// Zeroing it in the live doc keeps restore from writing one back, and keeps a
+// client's undo of a delete from re-creating one the server would refuse. The
+// board never drew rotation, so nothing moves on screen; comment pins, which
+// followed it, line up with their element again.
+export function zeroRotations(doc: Y.Doc, origin: unknown): number {
+  const turned: Y.Map<unknown>[] = [];
+  for (const el of elementsOf(doc).values()) {
+    if (el.has("rotation") && el.get("rotation") !== 0) turned.push(el);
+  }
+  if (turned.length > 0) {
+    doc.transact(() => {
+      for (const el of turned) el.set("rotation", 0);
+    }, origin);
+  }
+  return turned.length;
 }

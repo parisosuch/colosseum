@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { RotateCw } from "lucide-react";
 
@@ -8,6 +8,7 @@ import { loadMoreActivity } from "@/app/explore/actions";
 import { GradientSpin } from "@/components/gradient-spin";
 import { Button } from "@/components/ui/button";
 import { createPageGate } from "@/components/explore-pager";
+import { useLoadMore } from "@/components/use-load-more";
 
 // Infinite scroll for the Explore feed. Renders as flex siblings of the initial
 // rows (so they share the container's gap), appending each server-rendered page
@@ -60,24 +61,9 @@ export function ExploreLoadMore({
     }
   };
 
-  // A ref keeps the observer callback pointed at the latest loadMore (current
-  // cursor/loading/hasMore) without re-creating the observer every render.
-  const loadMoreRef = useRef(loadMore);
-  loadMoreRef.current = loadMore;
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) loadMoreRef.current();
-      },
-      { rootMargin: "600px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  // Starts the next page as the sentinel nears the bottom of the scroll
+  // container. The gate above keeps a repeat callback from refetching.
+  const sentinelRef = useLoadMore(() => loadMore());
 
   return (
     <>

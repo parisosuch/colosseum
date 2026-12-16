@@ -3,6 +3,7 @@
 import PageHeader from "@/components/page-header";
 import ColumnComponent, { LIST_GRID, REORDER_HELP_ID } from "@/components/column";
 import { useBlockReorder } from "@/components/use-block-reorder";
+import { useLoadMore } from "@/components/use-load-more";
 import BlockModal from "@/components/block-modal";
 import { useNeighbourPrefetch } from "@/components/block-prefetch";
 import ConnectChannelButton from "@/components/connect-channel-button";
@@ -433,26 +434,9 @@ export default function ChannelBoard({
     token,
   ]);
 
-  // Observe a sentinel below the grid; load the next page as it nears the
-  // viewport. A ref keeps the observer callback pointed at the latest loadMore
-  // without re-creating the observer on every render.
-  const loadMoreRef = useRef(loadMore);
-  loadMoreRef.current = loadMore;
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) loadMoreRef.current();
-      },
-      { rootMargin: "600px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  // Load the next page as a sentinel below the grid nears the bottom of the
+  // scroll container.
+  const sentinelRef = useLoadMore(() => loadMore());
 
   // Hydrate screenshots for the loaded URL columns in one batched (chunked)
   // query instead of each ColumnComponent fetching its own. Runs as pages

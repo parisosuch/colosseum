@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import net from "node:net";
 
 import { type AddressPolicy, blockedAddressReason, type Resolver } from "./guarded-fetch";
-import { type GuardedProxy, startGuardedProxy } from "./guarded-proxy";
+import { type GuardedProxy, parseConnectTarget, startGuardedProxy } from "./guarded-proxy";
 
 // Speak raw HTTP to the proxy the way Chromium does, and return everything it
 // sent back before closing (or the first chunk, for a tunnel that stays open).
@@ -23,6 +23,81 @@ function exchange(proxyUrl: string, request: string, opts: { firstChunk?: boolea
     socket.on("error", reject);
   });
 }
+
+// Open a CONNECT tunnel through the proxy, then send `inner` down it once the
+// proxy answers 200, and return everything that came back.
+function tunnel(proxyUrl: string, authority: string, inner: string) {
+  const { hostname, port } = new URL(proxyUrl);
+  return new Promise<string>((resolve, reject) => {
+    const socket = net.connect(Number(port), hostname, () =>
+      socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`),
+    );
+    let data = "";
+    let sent = false;
+    socket.on("data", (chunk) => {
+      data += chunk.toString();
+      if (!sent && data.includes("\r\n\r\n")) {
+        sent = true;
+        if (data.startsWith("HTTP/1.1 200")) socket.write(inner);
+        else socket.end();
+      }
+    });
+    socket.on("close", () => resolve(data));
+    socket.on("error", reject);
+  });
+}
+
+describe("parseConnectTarget", () => {
+  test("reads port 80 instead of treating it as a default", () => {
+    expect(parseConnectTarget("example.com:80")).toEqual({ hostname: "example.com", port: 80 });
+  });
+  test("reads 443 and other ports", () => {
+    expect(parseConnectTarget("example.com:443")).toEqual({ hostname: "example.com", port: 443 });
+    expect(parseConnectTarget("example.com:8080")).toEqual({
+      hostname: "example.com",
+      port: 8080,
+    });
+  });
+  test("handles IPv6 literals", () => {
+    expect(parseConnectTarget("[2606:4700::1]:80")).toEqual({
+      hostname: "2606:4700::1",
+      port: 80,
+    });
+    expect(parseConnectTarget("[::1]")).toEqual({ hostname: "::1", port: 443 });
+  });
+  test("defaults a missing port to 443", () => {
+    expect(parseConnectTarget("example.com")).toEqual({ hostname: "example.com", port: 443 });
+  });
+  test("normalizes the host the way URL does", () => {
+    expect(parseConnectTarget("EXAMPLE.com:80")).toEqual({ hostname: "example.com", port: 80 });
+    expect(parseConnectTarget("0x7f.1:80")).toEqual({ hostname: "127.0.0.1", port: 80 });
+  });
+  for (const bad of [
+    "example.com:",
+    "example.com:0",
+    "example.com:65536",
+    "example.com:99999",
+    "example.com:123456",
+    "example.com:-1",
+    "example.com:8o",
+    "example.com: 80",
+    "example.com:+80",
+    ":80",
+    "",
+    "[2606:4700::1",
+    "[2606:4700::1]80",
+    "[not-ipv6]:80",
+    "2606:4700::1",
+    "user@example.com:80",
+    "user:pw@example.com:80",
+    "example.com/path:80",
+    "example.com?q:80",
+  ]) {
+    test(`refuses ${JSON.stringify(bad)}`, () => {
+      expect(parseConnectTarget(bad)).toBeNull();
+    });
+  }
+});
 
 describe("guarded proxy", () => {
   let upstream: ReturnType<typeof Bun.serve>;
@@ -69,6 +144,27 @@ describe("guarded proxy", () => {
     );
     expect(res).toStartWith("HTTP/1.1 200");
   });
+
+  test("tunnels CONNECT to the requested non-443 port", async () => {
+    const res = await tunnel(
+      proxy.url,
+      `public.test:${upstream.port}`,
+      `GET /tunneled HTTP/1.1\r\nHost: public.test:${upstream.port}\r\nConnection: close\r\n\r\n`,
+    );
+    expect(res).toStartWith("HTTP/1.1 200 Connection Established");
+    expect(res).toContain("upstream saw /tunneled");
+  });
+
+  for (const authority of ["public.test:0", "public.test:70000", "public.test:http"]) {
+    test(`answers 400 to CONNECT ${authority}`, async () => {
+      const res = await exchange(
+        proxy.url,
+        `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`,
+        { firstChunk: true },
+      );
+      expect(res).toStartWith("HTTP/1.1 400");
+    });
+  }
 
   const refused = [
     [

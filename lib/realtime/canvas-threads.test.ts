@@ -271,7 +271,7 @@ test("a thread on an element inside a frame follows the frame", async () => {
 });
 
 // The server refuses an edit that sets a non-zero rotation, but a doc stored
-// before it did may hold one, and anchoring still follows it.
+// before it did may hold one. The room zeroes it on load, and pins follow.
 async function storeElements(elements: Record<string, Record<string, unknown>>) {
   const doc = new Y.Doc();
   for (const [id, fields] of Object.entries(elements)) addElement(doc, id, fields);
@@ -280,29 +280,27 @@ async function storeElements(elements: Record<string, Record<string, unknown>>) 
     .values({ channel_id: channelId, doc: Y.encodeStateAsUpdate(doc), has_elements: true });
 }
 
-test("a thread on a turned element frees where the turned pin was", async () => {
+test("a stored rotation is zeroed on load, and its thread frees where the element is drawn", async () => {
   await storeElements({ card: { type: "rect", x: 100, y: 100, w: 100, h: 50, rotation: 90 } });
+  // Pinned to the card's top-left corner while the card was turned: a quarter
+  // turn clockwise about the centre (150, 125) had it at (175, 75).
+  const [thread] = await db
+    .insert(canvasThread)
+    .values({ channel_id: channelId, element_id: "card", offset_x: 0, offset_y: 0, x: 175, y: 75 })
+    .returning();
   const editor = connect("write");
-  const viewer = connect("read");
-  await Promise.all([synced(editor.provider), synced(viewer.provider)]);
-
-  // On the card's top-left corner, which a quarter turn clockwise about the
-  // centre (150, 125) takes to (175, 75).
-  const thread = await startCanvasThread({
-    channelId,
-    userId: USERS.bob.id,
-    anchor: { elementId: "card", offsetX: 0, offsetY: 0, x: 175, y: 75 },
-    body: "Top left.",
-  });
-  await waitFor(() => viewer.events.some((e) => e.type === "thread.created"), "thread.created");
+  await synced(editor.provider);
+  expect(elementsOf(editor.doc).get("card")!.get("rotation")).toBe(0);
 
   elementsOf(editor.doc).delete("card");
   await waitFor(async () => (await threadRow(thread.id)).element_id === null, "the thread freed");
-  const row = await threadRow(thread.id);
-  expect(row.x).toBeCloseTo(175, 6);
-  expect(row.y).toBeCloseTo(75, 6);
-  // The stored offset stays in the card's unrotated box, for a re-pin.
-  expect(row).toMatchObject({ offset_x: 0, offset_y: 0, last_element_id: "card" });
+  expect(await threadRow(thread.id)).toMatchObject({
+    x: 100,
+    y: 100,
+    offset_x: 0,
+    offset_y: 0,
+    last_element_id: "card",
+  });
 });
 
 test("a refused turn leaves the thread where everyone sees the element", async () => {
@@ -329,29 +327,28 @@ test("a refused turn leaves the thread where everyone sees the element", async (
   expect(await threadRow(thread.id)).toMatchObject({ x: 100, y: 100 });
 });
 
-test("a thread in a rotated frame frees where the frame and the element turned it", async () => {
+test("a thread in a frame that was stored turned frees where the frame and element are drawn", async () => {
   await storeElements({
     frame: { type: "frame", x: 100, y: 200, w: 400, h: 400, rotation: 90, parentId: null },
     card: { type: "rect", x: 10, y: 20, w: 40, h: 40, rotation: -90, parentId: "frame" },
   });
   const editor = connect("write");
   await synced(editor.provider);
+  expect(elementsOf(editor.doc).get("frame")!.get("rotation")).toBe(0);
+  expect(elementsOf(editor.doc).get("card")!.get("rotation")).toBe(0);
   const thread = await startCanvasThread({
     channelId,
     userId: USERS.alice.id,
-    anchor: { elementId: "card", offsetX: 40, offsetY: 0, x: 480, y: 210 },
-    body: "Turned twice.",
+    anchor: { elementId: "card", offsetX: 40, offsetY: 0, x: 150, y: 220 },
+    body: "Top right.",
   });
   await waitFor(() => editor.events.some((e) => e.type === "thread.created"), "thread.created");
 
-  // The card's top-right corner, turned back by the card and forward by the
-  // frame, sits at (480, 210). Moving the frame carries it along.
+  // The card's top-right corner, carried along when the frame moves.
   elementsOf(editor.doc).get("frame")!.set("x", 300);
   elementsOf(editor.doc).delete("card");
   await waitFor(async () => (await threadRow(thread.id)).element_id === null, "the thread freed");
-  const row = await threadRow(thread.id);
-  expect(row.x).toBeCloseTo(680, 6);
-  expect(row.y).toBeCloseTo(210, 6);
+  expect(await threadRow(thread.id)).toMatchObject({ x: 350, y: 220 });
 });
 
 test("elementWorldPosition sums the parent chain and survives a loop", () => {

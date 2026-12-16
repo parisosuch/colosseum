@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpDown, LayersIcon, ListFilter, RotateCw, SearchIcon } from "lucide-react";
 
@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { ViewToggle } from "./view-toggle";
+import { useLoadMore } from "./use-load-more";
 import {
   CHANNELS_PAGE,
   filterSortChannels,
@@ -149,26 +150,13 @@ export function ChannelsView({
     // the batch before them lands.
   }, [shownIds, view, handle, retries, cards]);
 
-  // Grow the window as a sentinel below the grid nears the viewport, the way
-  // the channel board and the Explore feed page. A ref keeps the observer
-  // callback pointed at the current hasMore without re-creating the observer.
-  const growRef = useRef<() => void>(() => {});
-  growRef.current = () => {
-    if (hasMore && !cardsFailed) setWindowSize((n) => n + CHANNELS_PAGE);
-  };
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) growRef.current();
-      },
-      { rootMargin: "600px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  // Grow the window as a sentinel below the grid nears the bottom of the
+  // scroll container, the way the channel board and the Explore feed page.
+  // Off while a batch has failed; a successful retry turns it back on, and the
+  // fresh observer grows the window if the sentinel is still in range.
+  const sentinelRef = useLoadMore(() => setWindowSize((n) => n + CHANNELS_PAGE), {
+    enabled: hasMore && !cardsFailed,
+  });
 
   return (
     <div className="space-y-4">
@@ -270,8 +258,16 @@ export function ChannelsView({
         <p className="text-muted-foreground">No channels match your filters.</p>
       ) : view === "grid" ? (
         <div className="grid grid-cols-2 gap-4 md:flex md:flex-col md:space-y-4 md:gap-0">
+          {/* A boundary per card: cards fetched as the window grows arrive
+              from the server action with their previews still streaming, and
+              without one the nearest boundary is the route's loading.tsx,
+              which swaps the whole profile for its skeleton until they land. */}
           {shown.map((channel) => (
-            <div key={channel.id}>{cards.get(channel.id) ?? <CardPlaceholder />}</div>
+            <div key={channel.id}>
+              <Suspense fallback={<CardPlaceholder />}>
+                {cards.get(channel.id) ?? <CardPlaceholder />}
+              </Suspense>
+            </div>
           ))}
         </div>
       ) : (

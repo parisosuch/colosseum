@@ -251,6 +251,29 @@ test("restoreElements drops block elements whose column is gone", () => {
   expect(removed).toEqual([]);
 });
 
+test("restoreElements zeroes a rotation the version holds and restores the rest", () => {
+  const live = new Y.Doc();
+  addShape(live, "turned", 1);
+  addShape(live, "moved", 2);
+  elementsOf(live).get("turned")!.set("rotation", 45);
+  elementsOf(live).get("moved")!.set("rotation", -10);
+  const version = Y.encodeStateAsUpdate(live);
+
+  // Since then: zeroed, moved and deleted, the way a live doc is now.
+  elementsOf(live).get("moved")!.set("rotation", 0);
+  elementsOf(live).get("moved")!.set("x", 999);
+  elementsOf(live).delete("turned");
+
+  let updates = 0;
+  live.on("update", () => updates++);
+  restoreElements(live, version, () => true, "test");
+
+  expect(updates).toBe(1);
+  expect(ids(live)).toEqual(["moved", "turned"]);
+  expect(elementsOf(live).get("turned")!.toJSON()).toMatchObject({ x: 1, rotation: 0 });
+  expect(elementsOf(live).get("moved")!.toJSON()).toMatchObject({ x: 2, rotation: 0 });
+});
+
 test("the restore worker computes the same revert, one result per request", async () => {
   const worker = createRestoreWorker({ timeoutMs: 1000 });
   try {
@@ -394,6 +417,60 @@ test("a restore saves the canvas first, then reaches every connected client live
 
   // And it was saved.
   await untilStored(channelId, "one,two");
+});
+
+test("restoring a version stored with a rotation writes no rotation back", async () => {
+  harness = await start();
+  const channelId = await freshChannel();
+  // A canvas and a restore point from before the server refused rotation.
+  const old = new Y.Doc();
+  addShape(old, "turned", 1);
+  addShape(old, "flat", 2);
+  elementsOf(old).get("turned")!.set("rotation", 45);
+  const state = Y.encodeStateAsUpdate(old);
+  await db.insert(channelCanvas).values({ channel_id: channelId, doc: state, has_elements: true });
+  const [point] = await db
+    .insert(channelCanvasVersion)
+    .values({
+      channel_id: channelId,
+      doc: state,
+      name: "Old",
+      created_by: USERS.alice.id,
+      editors: [],
+    })
+    .returning();
+
+  const a = connect(channelId);
+  const closes: number[] = [];
+  a.provider.on("connection-close", (event) => event && closes.push(event.code));
+  await synced(a.provider);
+  elementsOf(a.doc).delete("turned");
+  elementsOf(a.doc).get("flat")!.set("x", 99);
+  await waitFor(async () => {
+    const doc = await storedDoc(channelId);
+    return !!doc && ids(doc).join() === "flat" && elementsOf(doc).get("flat")!.get("x") === 99;
+  }, "the edits in storage");
+
+  await harness.history.restore(channelId, point.id, USERS.alice.id);
+  await waitFor(() => ids(a.doc).join() === "flat,turned", "the restore at alice");
+  expect(elementsOf(a.doc).get("turned")!.toJSON()).toMatchObject({ x: 1, rotation: 0 });
+  expect(elementsOf(a.doc).get("flat")!.get("x")).toBe(2);
+
+  // Deleting the restored element and undoing writes rotation 0 back, which
+  // the server takes.
+  await untilStored(channelId, "flat,turned");
+  const undo = new Y.UndoManager(elementsOf(a.doc));
+  elementsOf(a.doc).delete("turned");
+  undo.undo();
+  await sleep(200);
+  expect(closes).toEqual([]);
+  // A refused undo would leave the delete stored alone.
+  await untilStored(channelId, "flat,turned");
+  expect(
+    elementsOf((await storedDoc(channelId))!)
+      .get("turned")!
+      .get("rotation"),
+  ).toBe(0);
 });
 
 test("restoring a canvas nobody has open restores the stored doc", async () => {

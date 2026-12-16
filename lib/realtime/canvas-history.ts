@@ -13,7 +13,7 @@
 
 import * as Y from "yjs";
 
-import { elementsOf, removeBlockElements } from "./canvas-doc";
+import { elementsOf, removeBlockElements, zeroRotations } from "./canvas-doc";
 import type { RestoreResult } from "./canvas-history-registry";
 import type { RetentionStore } from "./canvas-retention";
 import type { CanvasStore } from "./canvas-server";
@@ -127,8 +127,11 @@ function boxOf(id: string, el: Y.Map<unknown>): RemovedElement {
 }
 
 // Apply a `revertUpdate` result to `doc` in one transaction, dropping block
-// elements whose column fails `keepColumn` (blocks deleted or moved out since).
-// Returns the elements that were on the canvas before and aren't now.
+// elements whose column fails `keepColumn` (blocks deleted or moved out since)
+// and zeroing any rotation the version held. The realtime server refuses a
+// writer's non-zero rotation, so a restore doesn't write one back either; the
+// rest of such a version restores as usual. Returns the elements that were on
+// the canvas before and aren't now.
 export function applyRestore(
   doc: Y.Doc,
   update: Uint8Array,
@@ -140,6 +143,7 @@ export function applyRestore(
   doc.transact(() => {
     Y.applyUpdate(doc, update, origin);
     removeBlockElements(doc, keepColumn, origin);
+    zeroRotations(doc, origin);
   }, origin);
   return before.filter((el) => !elements.has(el.id));
 }
@@ -306,6 +310,7 @@ export function createCanvasHistory(options: CanvasHistoryOptions) {
       try {
         Y.applyUpdate(doc, state);
         removeBlockElements(doc, (id) => live.has(id), null);
+        zeroRotations(doc, null);
         return Y.encodeStateAsUpdate(doc);
       } finally {
         doc.destroy();

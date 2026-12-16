@@ -26,6 +26,7 @@ import { createMedia, deleteMediaByUrl, getMedia, mediaIdFromUrl } from "./blob"
 import { deleteTweetIfUnreferenced } from "./tweet";
 import { SIGNED_OUT, viewerOwnerIds, type ViewerScope } from "./viewer";
 import { tweetIdFromUrl } from "@/lib/utils";
+import { HTML_BLOCK_MAX_BYTES, htmlSourceTooLarge } from "@/lib/html-block";
 
 export type Column = {
   id: number;
@@ -42,7 +43,8 @@ export type Column = {
     | "youtube_channel"
     | "spotify"
     | "github"
-    | "instagram";
+    | "instagram"
+    | "html";
   title?: string;
   description?: string;
   url?: string;
@@ -837,6 +839,46 @@ export async function uploadVideoColumn(input: {
   return toColumn(row);
 }
 
+export class HtmlBlockTooLargeError extends Error {
+  constructor() {
+    super(`HTML blocks can be at most ${HTML_BLOCK_MAX_BYTES / (1024 * 1024)} MB.`);
+    this.name = "HtmlBlockTooLargeError";
+  }
+}
+
+// An HTML block keeps its source in `text`, like a text block keeps markdown.
+// It is only ever rendered by /api/html/<id> under the sandbox CSP, never
+// inline in the app.
+export async function uploadHtmlColumn(input: {
+  created_by: string;
+  channel_id: number;
+  html: string;
+  title?: string;
+}): Promise<Column> {
+  if (htmlSourceTooLarge(input.html)) throw new HtmlBlockTooLargeError();
+  const row = await insertColumn({
+    type: "html",
+    text: input.html,
+    title: input.title || null,
+    channel_id: input.channel_id,
+    created_by: input.created_by,
+  });
+  return toColumn(row);
+}
+
+// The size cap for HTML sources, applied by every write that can change a
+// block's `text` without knowing its type. Only a source over the cap costs a
+// lookup.
+async function assertTextFits(column_id: number, text: string | undefined): Promise<void> {
+  if (text === undefined || !htmlSourceTooLarge(text)) return;
+  const [row] = await db
+    .select({ type: column.type })
+    .from(column)
+    .where(eq(column.id, column_id))
+    .limit(1);
+  if (row?.type === "html") throw new HtmlBlockTooLargeError();
+}
+
 // Add a channel as a column inside another channel (Are.na-style). The column
 // carries no content of its own — it links to `linked_channel_id`. Auth (owning
 // the host, the linked channel being public) is enforced by the action.
@@ -985,6 +1027,7 @@ export async function updateColumn(
   column_id: number,
   fields: Partial<Pick<Column, "title" | "description" | "text" | "url" | "image">>,
 ): Promise<Column> {
+  await assertTextFits(column_id, fields.text);
   const [row] = await db.update(column).set(fields).where(eq(column.id, column_id)).returning();
   if (!row) {
     throw new Error("Block not found.");
@@ -1072,6 +1115,7 @@ export async function getChannelColumnCounts(channelIds: number[]): Promise<Map<
 // the freshly rendered `html` back with it (the grid card shows that, not the
 // source). Null when the block no longer exists.
 export async function updateColumnText(column_id: number, text: string): Promise<Column | null> {
+  await assertTextFits(column_id, text);
   const [row] = await db.update(column).set({ text }).where(eq(column.id, column_id)).returning();
   return row ? toColumn(row) : null;
 }

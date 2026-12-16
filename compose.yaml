@@ -49,6 +49,11 @@ services:
       DISABLE_SIGNUPS: ${DISABLE_SIGNUPS:-}
       API_RATE_LIMIT: ${API_RATE_LIMIT:-}
       API_RATE_WINDOW_MS: ${API_RATE_WINDOW_MS:-}
+      # HTML blocks: what their scripts, styles, fonts and fetch() may reach
+      # (unset → the CDNs Claude artifacts allow; `none` → nothing), and an
+      # optional separate origin to serve them from. See `.env.example`.
+      HTML_BLOCK_ALLOWED_ORIGINS: ${HTML_BLOCK_ALLOWED_ORIGINS:-}
+      HTML_BLOCK_ORIGIN: ${HTML_BLOCK_ORIGIN:-}
     volumes:
       - storage:/data/storage
     ports:

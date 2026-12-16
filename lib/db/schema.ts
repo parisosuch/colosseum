@@ -379,6 +379,8 @@ export const column = pgTable(
         "spotify",
         "github",
         "instagram",
+        // Markup, CSS and JS in `text`, served sandboxed by /api/html/<id>.
+        "html",
       ],
     }).notNull(),
     title: text("title"),

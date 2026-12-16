@@ -4,6 +4,16 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.1] - 2026-12-16
+
+### Fixed
+
+- `make dev` serves pages again. Since the Next.js 16.5 upgrade every page
+  returned 500 with "Failed to load external module sharp-…", because Bun
+  never saw the links Turbopack's dev server makes for packages loaded from
+  `node_modules`. The dev server now builds with webpack. Production builds
+  still use Turbopack.
+
 ## [1.16.0] - 2026-12-16
 
 ### Added

@@ -36,11 +36,18 @@ if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
 // the canvas doesn't take.
 const nextUpgrades = new EventEmitter();
 
+// Dev uses webpack. Turbopack's dev server loads server externals (sharp,
+// postcss, yjs) through hashed symlinks it creates in .next/dev/node_modules
+// on the first compile. Bun has already read .next/dev by then and caches the
+// listing without node_modules, so every external import fails for the life
+// of the process. Webpack requires externals by their real names from
+// node_modules. `next build` still uses Turbopack: its links are written
+// before the server starts.
 const app = next({
   dev,
   port,
   hostname: "localhost",
-  turbopack: dev,
+  webpack: dev,
   httpServer: nextUpgrades as unknown as Server,
 });
 const handle = app.getRequestHandler();

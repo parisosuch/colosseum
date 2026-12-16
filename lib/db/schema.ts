@@ -450,6 +450,32 @@ export const column = pgTable(
   ],
 );
 
+// A block a user saved to look at later. Private to that user: nothing reads
+// another user's rows. Both sides cascade, so deleting the user or the block
+// removes the save. Reads still check the block's channel at query time, since
+// a save outlives the access it was made under (a channel going private, a
+// member being removed) and nothing deletes it when that changes.
+export const savedBlock = pgTable(
+  "saved_block",
+  {
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    column_id: bigint("column_id", { mode: "number" })
+      .notNull()
+      .references(() => column.id, { onDelete: "cascade" }),
+    created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // One save per user per block, which is what makes saving idempotent.
+    primaryKey({ columns: [t.user_id, t.column_id] }),
+    // The Saved page: one user's saves, newest first.
+    index("saved_block_user_id_created_at_idx").on(t.user_id, t.created_at.desc()),
+    // The column cascade looks saves up by block.
+    index("saved_block_column_id_idx").on(t.column_id),
+  ],
+);
+
 // A comment thread pinned to a channel's canvas. It sits on an element of the
 // canvas doc (`element_id`, plus an offset from the element's x/y) or on a bare
 // point in world space. When its element is deleted, the realtime server writes

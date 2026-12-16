@@ -54,6 +54,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import TagInput from "@/components/tag-input";
 import { useShare } from "@/components/share-context";
+import { SaveBlockButton } from "@/components/save-block-button";
 
 type BlockModalProps = {
   // The block to show, or null when nothing is open. The channel board owns this.
@@ -357,6 +358,7 @@ export default function BlockModal({
             onNext={onNext}
             hasPrev={hasPrev}
             hasNext={hasNext}
+            onClose={() => onOpenChange(false)}
           />
         ) : null}
       </DialogContent>
@@ -381,6 +383,7 @@ function BlockModalBody({
   onNext,
   hasPrev,
   hasNext,
+  onClose,
 }: {
   column: Column;
   isOwner: boolean;
@@ -396,6 +399,7 @@ function BlockModalBody({
   onNext: () => void;
   hasPrev: boolean;
   hasNext: boolean;
+  onClose: () => void;
 }) {
   const [title, setTitle] = useState(column.title ?? "");
   const [description, setDescription] = useState(column.description ?? "");
@@ -849,6 +853,11 @@ function BlockModalBody({
                 <Button size="sm" onClick={handleSave}>
                   Save
                 </Button>
+              ) : null}
+              {/* Saving is per user, so it needs a session; a share-link visitor
+                  is reading through a token, not their own access. */}
+              {viewerId && !share ? (
+                <SaveBlockButton key={column.id} columnId={column.id} onViewSaved={onClose} />
               ) : null}
               {canShare ? (
                 <>

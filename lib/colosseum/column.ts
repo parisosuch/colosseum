@@ -228,8 +228,14 @@ export const COLUMN_FILTER_TYPES: Record<Exclude<ColumnFilter, "all">, Column["t
 // neighbour lookup so a filtered board, its result count and its arrows can
 // never disagree about which blocks are in play.
 export function columnFilters(channel_id: number, query: ColumnQuery): SQL[] {
+  return [eq(column.channel_id, channel_id), ...columnMatchFilters(query)];
+}
+
+// The type filter and the search term on their own, for block lists that span
+// channels (the Saved page) and need the board's matching rules exactly.
+export function columnMatchFilters(query: Pick<ColumnQuery, "search" | "type">): SQL[] {
   const { search, type = "all" } = query;
-  const filters: SQL[] = [eq(column.channel_id, channel_id)];
+  const filters: SQL[] = [];
 
   if (type !== "all") {
     filters.push(inArray(column.type, COLUMN_FILTER_TYPES[type]));

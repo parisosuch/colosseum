@@ -22,6 +22,7 @@ export function blockLabel(column: Column): string {
   if (column.type === "spotify") return "Spotify";
   if (column.type === "github") return "GitHub";
   if (column.type === "instagram") return "Instagram";
+  if (column.type === "html") return "HTML block";
   return "Column";
 }
 

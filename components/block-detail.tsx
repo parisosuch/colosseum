@@ -7,11 +7,13 @@ import YouTubeBlock from "@/components/youtube-block";
 import SpotifyBlock from "@/components/spotify-block";
 import YouTubeChannelBlock from "@/components/youtube-channel-block";
 import GitHubBlock from "@/components/github-block";
+import { HtmlBlockFrame } from "@/components/html-block-frame";
 import InstagramBlock from "@/components/instagram-block";
 import LinkPreviewEmpty from "@/components/link-preview-empty";
 import PageHeader, { type Crumb } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import type { Column } from "@/lib/colosseum/column";
+import { htmlBlockSrc } from "@/lib/colosseum/html-block";
 import { getScreenshot } from "@/lib/colosseum/screenshot-data";
 import { screenshotSrc, spotifyEmbedRef, youtubeIdFromUrl } from "@/lib/utils";
 
@@ -44,6 +46,14 @@ export default async function BlockDetail({
         <div className="w-full lg:w-3/4 lg:min-h-0 lg:overflow-y-auto">
           {column.type === "text" ? (
             <Markdown text={column.text ?? ""} className="text-base leading-relaxed" />
+          ) : column.type === "html" ? (
+            // Callers have checked the viewer can read this block, which is
+            // what minting a signed URL requires.
+            <HtmlBlockFrame
+              src={htmlBlockSrc(column.id)}
+              title={column.title ?? "HTML block"}
+              className="h-[80vh] w-full rounded-lg border bg-white"
+            />
           ) : column.type === "image" && column.image ? (
             <img
               src={column.image}

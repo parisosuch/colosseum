@@ -5,12 +5,14 @@ import {
   type NearViewportEntry,
   createNearViewport,
 } from "./near-viewport";
+import { SCROLL_ROOT_SELECTOR } from "./scroll-root";
 
 // A fake IntersectionObserver: records what it was constructed with, what it
 // observes, and lets a test fire entries by hand. `Element` stands in for a real
 // node — nothing here touches the DOM.
 function fakeObservers() {
   const built: {
+    root: Element | null;
     rootMargin: string;
     observed: Element[];
     unobserved: Element[];
@@ -20,9 +22,10 @@ function fakeObservers() {
 
   const factory = (
     callback: (entries: NearViewportEntry[]) => void,
-    options: { rootMargin: string },
+    options: { root: Element | null; rootMargin: string },
   ) => {
     const record = {
+      root: options.root,
       rootMargin: options.rootMargin,
       observed: [] as Element[],
       unobserved: [] as Element[],
@@ -40,7 +43,17 @@ function fakeObservers() {
   return { built, factory };
 }
 
-const node = (name: string) => ({ name }) as unknown as Element;
+// The layout's scroll container, which every card below sits in unless a test
+// says otherwise.
+const scrollRoot = { name: "scroll-root" } as unknown as Element;
+
+// A stand-in card: `closest` answers the scroll-root selector with `root`, which
+// is all the module asks of it.
+const node = (name: string, root: Element | null = scrollRoot) =>
+  ({
+    name,
+    closest: (selector: string) => (selector === SCROLL_ROOT_SELECTOR ? root : null),
+  }) as unknown as Element;
 
 test("every card shares one observer", () => {
   const { built, factory } = fakeObservers();
@@ -55,6 +68,47 @@ test("every card shares one observer", () => {
   expect(built[0].observed).toEqual([a, b]);
   expect(built[0].rootMargin).toBe(`${NEAR_VIEWPORT_MARGIN_PX}px 0px`);
   expect(watch.size()).toBe(2);
+});
+
+test("the observer is rooted at the card's scroll container", () => {
+  // Rooted at the viewport, the observer clips a card to the scroll container
+  // before applying the margin, and the margin stops meaning anything.
+  const { built, factory } = fakeObservers();
+  const watch = createNearViewport(factory);
+
+  watch.watch(node("card"), true, () => {});
+  expect(built[0].root).toBe(scrollRoot);
+});
+
+test("a card outside the app shell falls back to the viewport", () => {
+  const { built, factory } = fakeObservers();
+  const watch = createNearViewport(factory);
+
+  watch.watch(node("card", null), true, () => {});
+  expect(built[0].root).toBeNull();
+});
+
+test("cards under different roots get one observer per root", () => {
+  const { built, factory } = fakeObservers();
+  const watch = createNearViewport(factory);
+
+  const inShell = node("in-shell");
+  const outside = node("outside", null);
+  const stopInShell = watch.watch(inShell, true, () => {});
+  const stopOutside = watch.watch(outside, true, () => {});
+  watch.watch(node("also-in-shell"), true, () => {});
+
+  expect(built.map((b) => b.root)).toEqual([scrollRoot, null]);
+  expect(built[0].observed).toHaveLength(2);
+  expect(built[1].observed).toEqual([outside]);
+
+  // Releasing the last card under one root disconnects that root's observer
+  // and leaves the other alone.
+  stopOutside();
+  expect(built[1].disconnected).toBe(1);
+  stopInShell();
+  expect(built[0].unobserved).toEqual([inShell]);
+  expect(built[0].disconnected).toBe(0);
 });
 
 test("a card is told only when the answer changes", () => {

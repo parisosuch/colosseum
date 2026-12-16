@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 
 import {
   LOAD_MORE_MARGIN_PX,
-  SCROLL_ROOT_SELECTOR,
   observeSentinel,
-  scrollRootFor,
   type LoadMoreEntry,
   type LoadMoreObserverFactory,
 } from "./load-more-sentinel";
+import { SCROLL_ROOT_SELECTOR } from "@/lib/scroll-root";
 
 // A stand-in element: `closest` answers the scroll-root selector with `root`
 // and anything else with null, which is all the module asks of it.
@@ -38,15 +37,6 @@ function fakeFactory() {
   };
   return { factory, made };
 }
-
-test("scrollRootFor finds the layout scroll container", () => {
-  const root = {} as Element;
-  expect(scrollRootFor(element(root))).toBe(root);
-});
-
-test("scrollRootFor falls back to the viewport outside the app shell", () => {
-  expect(scrollRootFor(element(null))).toBeNull();
-});
 
 test("the observer is rooted at the scroll container with the load-more margin", () => {
   const root = {} as Element;

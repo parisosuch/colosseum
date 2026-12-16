@@ -191,9 +191,16 @@ const COMMENT_BODIES = [
   "Nice one.",
 ];
 
+// Every user id the seed owns: the named fixtures plus the bulk members. The
+// seed deletes and re-inserts exactly these, and the preview boot seed
+// (scripts/seed-preview.ts) treats any other user as real data to keep.
+export function seedUserIds(): string[] {
+  return [...Object.values(USERS).map((u) => u.id), ...bulkUsers().map((u) => u.id)];
+}
+
 export async function seed(): Promise<void> {
   const bulk = bulkUsers();
-  const userIds = [...Object.values(USERS).map((u) => u.id), ...bulk.map((u) => u.id)];
+  const userIds = seedUserIds();
 
   // A small deterministic RNG (reset every call) so bulk data is varied but
   // reproducible within a run and never touches Math.random.

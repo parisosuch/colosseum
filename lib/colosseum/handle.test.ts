@@ -31,3 +31,14 @@ test("validateHandle rejects too-short, too-long, and bad characters", () => {
   expect(validateHandle("a".repeat(31))).toContain("at most");
   expect(validateHandle("Bad Handle!")).toContain("lowercase");
 });
+
+test("validateHandle refuses reserved handles, whatever the case", () => {
+  for (const handle of ["explore", "settings", "admin", "saved", "Groups", "NOTIFICATIONS"]) {
+    expect(validateHandle(handle)).toContain("reserved");
+  }
+  // The single-letter route is caught by the length rule first.
+  expect(validateHandle("s")).toContain("at least");
+  // A reserved word inside a longer handle is fine.
+  expect(validateHandle("explorer")).toBeNull();
+  expect(validateHandle("my-settings")).toBeNull();
+});

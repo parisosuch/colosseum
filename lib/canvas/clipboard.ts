@@ -6,10 +6,11 @@
 // world space; pasting gives every element a new id, keeps bindings between
 // pasted elements, and turns bindings to anything left behind into free ends.
 //
-// Blocks are pasted only into the channel they came from, and only if they
-// aren't on the canvas already (a cut and paste moves them). A block from
-// another channel isn't in this one; the paste-from-outside handler is where
-// turning it into a new block would go.
+// A block pastes as itself only into the channel it came from, and only if it
+// isn't on the canvas already (a cut and paste moves them). A block from
+// another channel isn't in this one: the server copies it into this channel
+// first, when the person can read it, and the element is pasted pointing at
+// the copy (see `copies`). Without a copy it's left out.
 
 import * as Y from "yjs";
 
@@ -200,7 +201,23 @@ export type PasteOptions = {
   at?: Point | null;
   // The doc as the caller already has it (see KnownDoc).
   known?: KnownDoc;
+  // For a payload from another channel: the copies made in this one, by the
+  // column id they were copied from.
+  copies?: ReadonlyMap<number, number>;
 };
+
+// The column ids of the blocks in a payload from another channel, which need
+// copying into `channelId` before they can be pasted there. Empty for a payload
+// from this channel.
+export function foreignBlockIds(clip: CanvasClipboard, channelId: number): number[] {
+  if (clip.channelId === channelId) return [];
+  const ids = new Set<number>();
+  for (const e of clip.elements) {
+    const col = e.fields.columnId;
+    if (e.fields.type === "block" && finite(col)) ids.add(col);
+  }
+  return [...ids];
+}
 
 // Paste a payload. Returns the new ids of the top pasted elements, for the
 // selection.
@@ -214,10 +231,18 @@ export function pasteClipboard(
   // Drop blocks that can't be pasted here, and everything inside a dropped
   // element.
   const dropped = new Set<string>();
+  // Blocks pasted as copies, by element id: the column each one points at now.
+  const copied = new Map<string, number>();
+  const usedCopies = new Set<number>();
   for (const e of clip.elements) {
     if (e.fields.type !== "block") continue;
     const col = e.fields.columnId;
-    if (!sameChannel || !finite(col) || opts.placed.has(col)) dropped.add(e.id);
+    const copy = !sameChannel && finite(col) ? opts.copies?.get(col) : undefined;
+    // One copy is one element: the same block twice in a payload pastes once.
+    if (copy !== undefined && !usedCopies.has(copy)) {
+      copied.set(e.id, copy);
+      usedCopies.add(copy);
+    } else if (!sameChannel || !finite(col) || opts.placed.has(col)) dropped.add(e.id);
   }
   let changed = true;
   while (changed) {
@@ -305,6 +330,8 @@ export function pasteClipboard(
       f.start = fixEnd(f.start, isRoot);
       f.end = fixEnd(f.end, isRoot);
     }
+    const copy = copied.get(e.id);
+    if (copy !== undefined) f.columnId = copy;
     const z = isRoot ? rootZ.get(e.id)! : typeof f.z === "string" ? f.z : undefined;
     delete f.z;
     const m = elementMap(

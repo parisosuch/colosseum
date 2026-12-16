@@ -5,6 +5,7 @@ import {
   clipboardText,
   copySelection,
   duplicateSelection,
+  foreignBlockIds,
   parseClipboard,
   pasteBatches,
   pasteClipboard,
@@ -112,6 +113,42 @@ describe("canvas clipboard", () => {
     expect(
       pasteClipboard(doc, clip, { channelId: 1, createdBy: "me", placed: new Set() }, ORIGIN),
     ).toHaveLength(1);
+  });
+
+  test("blocks from another channel paste as their copies, beside the rest", () => {
+    const doc = scene();
+    const clip = copySelection(doc, ["block", "box"], state(doc).layout, 1)!;
+    expect(foreignBlockIds(clip, 1)).toEqual([]);
+    expect(foreignBlockIds(clip, 2)).toEqual([9]);
+
+    const target = new Y.Doc();
+    const ids = pasteClipboard(
+      target,
+      clip,
+      { channelId: 2, createdBy: "me", placed: new Set(), copies: new Map([[9, 77]]) },
+      ORIGIN,
+    );
+    expect(ids).toHaveLength(2);
+    const pasted = [...state(target).all.values()];
+    const block = pasted.find((e) => e.type === "block")!;
+    const box = pasted.find((e) => e.type === "rect")!;
+    expect(block.columnId).toBe(77);
+    // Same offset from each other as on the source canvas.
+    expect({ dx: box.x - block.x, dy: box.y - block.y }).toEqual({ dx: 600, dy: -500 });
+  });
+
+  test("a block from another channel without a copy is left out", () => {
+    const doc = scene();
+    const clip = copySelection(doc, ["block", "box"], state(doc).layout, 1)!;
+    const target = new Y.Doc();
+    const ids = pasteClipboard(
+      target,
+      clip,
+      { channelId: 2, createdBy: "me", placed: new Set(), copies: new Map([[8, 77]]) },
+      ORIGIN,
+    );
+    expect([...state(target).all.values()].map((e) => e.type)).toEqual(["rect"]);
+    expect(ids).toHaveLength(1);
   });
 
   test("paste at a point centres the elements there", () => {

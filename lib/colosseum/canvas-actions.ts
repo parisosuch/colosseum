@@ -2,7 +2,8 @@
 
 // Server actions for the canvas page's block reads. Anyone who can read the
 // channel may call them, signed out included on a public channel; the canvas
-// itself decides who may place blocks, through the realtime server.
+// itself decides who may place blocks, through the realtime server. The one
+// write, pasteCanvasBlocksAction, needs a session that can add to the channel.
 
 import { getSessionUser } from "@/lib/auth";
 import {
@@ -13,6 +14,7 @@ import {
 } from "./canvas-blocks";
 import { canReadChannel, getChannel, resolveChannelViewer } from "./channel";
 import type { Column } from "./column";
+import { pasteBlocksFor, type PastedBlocks } from "./canvas-paste";
 import { resolveShareToken, shareColumn, shareCoversChannel } from "./share-link";
 import { SIGNED_OUT, viewerScope } from "./viewer";
 
@@ -68,4 +70,14 @@ export async function getUnplacedBlocksAction(
       : Promise.resolve(null),
   ]);
   return { columns: share ? columns.map((c) => shareColumn(c, share)) : columns, count };
+}
+
+// Blocks pasted from another channel's canvas: copies of the ones the caller
+// can read, made in `channelId`, for the canvas to place.
+export async function pasteCanvasBlocksAction(
+  channelId: number,
+  columnIds: number[],
+): Promise<PastedBlocks> {
+  const user = await getSessionUser();
+  return pasteBlocksFor(user?.id ?? null, channelId, columnIds);
 }

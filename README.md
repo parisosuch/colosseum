@@ -144,6 +144,25 @@ To turn caching **off**, set `REDIS_CACHE_ENABLED=false` in the compose `.env`
 (you can also remove the `redis` service). To use an **external** Redis instead
 of the bundled one, override `REDIS_URL` in `.env`.
 
+### Preview deployments (`SEED_ON_BOOT`)
+
+> [!WARNING]
+> Only set `SEED_ON_BOOT` on a throwaway preview instance. The seed creates
+> `alice@example.test` and `bob@example.test` with the password `password`
+> (alice is an admin), plus 60 filler accounts. Leave it unset on any instance
+> that holds real data.
+
+With `SEED_ON_BOOT=true`, the container loads the dev fixtures (`scripts/seed.ts`)
+on every boot, after the migrations. The seed replaces its own rows each time,
+so restarts land on the same state. If the database holds any user who isn't a
+seed fixture, the boot logs a line and skips the seed. A failure inside the seed
+stops the container.
+
+[`compose.coolify.yaml`](./compose.coolify.yaml) is the same stack without the
+host port bindings, for Coolify, which runs each PR preview as its own copy of
+the stack and routes to it through its proxy. `compose.yaml` stays the file to
+self-host with.
+
 ## Local development
 
 Auth runs in-process (Better Auth) and the schema is owned by Drizzle

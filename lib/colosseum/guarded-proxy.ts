@@ -47,6 +47,56 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
+// Parse a CONNECT request-target (authority-form, `host:port`). Read the port
+// from the string itself: a URL parser treats `:80` as the http default and
+// reports no port at all. The host still goes through URL so it is normalized
+// the same way as everywhere else (case, IDNA, `0x7f.1`-style IPv4), and
+// anything carrying userinfo, a path or a bare unbracketed IPv6 is refused.
+// A missing port means 443. Returns null when the target is malformed.
+export function parseConnectTarget(authority: string): { hostname: string; port: number } | null {
+  let host: string;
+  let portText: string | undefined;
+  if (authority.startsWith("[")) {
+    const end = authority.indexOf("]");
+    if (end === -1) return null;
+    host = authority.slice(0, end + 1);
+    const rest = authority.slice(end + 1);
+    if (rest !== "") {
+      if (!rest.startsWith(":")) return null;
+      portText = rest.slice(1);
+    }
+  } else {
+    const colon = authority.lastIndexOf(":");
+    if (colon !== -1) {
+      host = authority.slice(0, colon);
+      portText = authority.slice(colon + 1);
+    } else {
+      host = authority;
+    }
+    if (host.includes(":")) return null;
+  }
+
+  let port = 443;
+  if (portText !== undefined) {
+    if (!/^[0-9]{1,5}$/.test(portText)) return null;
+    port = Number(portText);
+    if (port < 1 || port > 65535) return null;
+  }
+
+  if (host === "") return null;
+  let url: URL;
+  try {
+    url = new URL(`http://${host}`);
+  } catch {
+    return null;
+  }
+  if (url.host !== url.hostname || url.username || url.password || url.pathname !== "/") {
+    return null;
+  }
+  if (url.search || url.hash) return null;
+  return { hostname: url.hostname.replace(/^\[|\]$/g, ""), port };
+}
+
 function refuse(socket: net.Socket, status: string): void {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
@@ -110,10 +160,8 @@ export async function startGuardedProxy(
     sockets.add(client);
     client.on("close", () => sockets.delete(client));
     client.on("error", () => client.destroy());
-    let target: URL;
-    try {
-      target = new URL(`http://${req.url}`);
-    } catch {
+    const target = parseConnectTarget(req.url ?? "");
+    if (!target) {
       refuse(client, "400 Bad Request");
       return;
     }
@@ -126,7 +174,7 @@ export async function startGuardedProxy(
     }
     const upstream = net.connect({
       host: addresses[0].address,
-      port: Number(target.port) || 443,
+      port: target.port,
     });
     sockets.add(upstream);
     upstream.on("close", () => sockets.delete(upstream));

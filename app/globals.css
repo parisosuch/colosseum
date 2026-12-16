@@ -270,13 +270,15 @@
 }
 
 @layer utilities {
-  /* Let the browser skip layout/paint for offscreen blocks in long channel
-     grids. The intrinsic size is a placeholder for a not-yet-rendered card
-     (square preview + caption line); the browser substitutes the real size
-     once a card scrolls into view. */
-  .cv-card {
+  /* Let the browser skip layout/paint for the media of offscreen blocks in
+     long channel grids. Applied to the square media frame, not the whole card:
+     a skipped element is sized as if empty, and the frame's size comes from its
+     width and aspect-ratio alone, so it is the same whether skipped or not. On
+     the whole card a skipped card needed a guessed height (it was 320px), and
+     every row corrected to its real height as it first scrolled into view,
+     shrinking the scroll height under the reader by one row's difference. */
+  .cv-frame {
     content-visibility: auto;
-    contain-intrinsic-size: auto 320px;
   }
 
   /* Translucent app chrome (nav bars) that content scrolls under, à la iOS.

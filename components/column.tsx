@@ -430,7 +430,9 @@ const ColumnComponent = memo(function ColumnComponent({
   const gridInner = (
     <div className="relative w-full">
       {reorderable ? <DropIndicator axis="grid" /> : null}
-      <div className={`w-full aspect-square border text-left ${CARD_MEDIA_RADIUS}`}>{media}</div>
+      <div className={`cv-frame w-full aspect-square border text-left ${CARD_MEDIA_RADIUS}`}>
+        {media}
+      </div>
       {handle ? <div className="absolute left-1 top-1">{handle}</div> : null}
       <p className="truncate pt-1 text-xs" title={column.title || urlTitle || undefined}>
         {gridTitle}
@@ -454,7 +456,7 @@ const ColumnComponent = memo(function ColumnComponent({
         aria-label={openLabel}
         data-column-id={column.id}
         {...prefetch}
-        className={`cv-card group relative w-full text-left ${
+        className={`group relative w-full text-left ${
           column.type === "tweet" ? "aspect-square overflow-hidden" : ""
         } ${cardPress} ${activeClass}`}
       >
@@ -472,7 +474,7 @@ const ColumnComponent = memo(function ColumnComponent({
       data-column-id={column.id}
       onClick={() => onOpen(column.id)}
       {...prefetch}
-      className={`cv-card group w-full text-left ${cardPress} ${activeClass}`}
+      className={`group w-full text-left ${cardPress} ${activeClass}`}
     >
       {gridInner}
     </button>

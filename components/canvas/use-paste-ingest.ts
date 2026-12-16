@@ -10,6 +10,7 @@ import {
   createImageBlockFromUrl,
   createUrlBlock,
 } from "@/components/block-ingest";
+import { pasteCanvasBlocksAction } from "@/lib/colosseum/canvas-actions";
 import type { Column } from "@/lib/colosseum/column";
 import type { CanvasStore } from "./canvas-store";
 import { registerIngest } from "./paste-ingest";
@@ -28,6 +29,7 @@ export function usePasteIngest(
         createFile: (file) => createFileBlock(channelId, file),
         createFromImageUrl: (url) => createImageBlockFromUrl(channelId, url),
         createUrl: (url) => createUrlBlock(channelId, url),
+        copyBlocks: (ids) => pasteCanvasBlocksAction(channelId, ids),
         // Flushed, so the block is in the page's map by the time its element
         // lands; otherwise one render sees a placed block it doesn't have and
         // brings the loader back over the board.

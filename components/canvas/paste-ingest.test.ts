@@ -55,6 +55,10 @@ function setup(overrides: Partial<IngestDeps> = {}, access: "read" | "write" = "
       calls.push(`url:${u}`);
       return column("url");
     },
+    copyBlocks: async (ids) => {
+      calls.push(`copy:${ids.join(",")}`);
+      return { copies: ids.map((from) => ({ from, column: column("text") })), error: null };
+    },
     addColumns: (cols) => {
       // The block reaches the page before its element exists.
       for (const c of cols) expect(store.docState.placed.has(c.id)).toBe(false);
@@ -351,6 +355,93 @@ describe("clipboard and drop events", () => {
     const els = [...h.store.docState.elements.values()];
     expect(els.map((x) => x.type)).toEqual(["rect"]);
     expect(h.calls).toEqual([]);
+  });
+
+  // A frame-less payload from channel 2's canvas: block 5 at the origin and
+  // block 6 and a rect beside it.
+  const fromChannel2 = (channelId = 2) => ({
+    kind: "colosseum-canvas",
+    version: 1,
+    channelId,
+    elements: [
+      {
+        id: "b5",
+        parentId: null,
+        fields: { type: "block", columnId: 5, x: 0, y: 0, w: 256, h: 292, z: "a0" },
+      },
+      {
+        id: "b6",
+        parentId: null,
+        fields: { type: "block", columnId: 6, x: 300, y: 0, w: 256, h: 292, z: "a1" },
+      },
+      {
+        id: "r",
+        parentId: null,
+        fields: { type: "rect", x: 0, y: 400, w: 10, h: 10, z: "a2" },
+      },
+    ],
+  });
+
+  test("blocks from another channel are copied, then pasted in place with the rest", async () => {
+    const d = deferred<{ copies: { from: number; column: Column }[]; error: string | null }>();
+    const h = setup({ copyBlocks: () => d.promise });
+    h.store.pointer = { x: 1000, y: 1000 };
+    const { e, prevented } = clipboardEvent({ [CANVAS_MIME]: JSON.stringify(fromChannel2()) });
+    expect(handlePaste(h.store, e)).toBe(true);
+    expect(prevented()).toBe(true);
+    // Nothing lands until the copies exist; a placeholder holds the spot.
+    expect(h.store.docState.elements.size).toBe(0);
+    expect(pendingUploads(h.store).snapshot()).toHaveLength(1);
+
+    // Only block 5 was readable.
+    const copy = column("text");
+    d.resolve({ copies: [{ from: 5, column: copy }], error: null });
+    await tick();
+    await tick();
+
+    expect(pendingUploads(h.store).snapshot()).toHaveLength(0);
+    expect(h.added).toEqual([copy]);
+    const els = [...h.store.docState.elements.values()];
+    expect(els.map((x) => x.type).sort()).toEqual(["block", "rect"]);
+    const block = blockAt(h.store, copy.id)!;
+    const rect = els.find((x) => x.type === "rect")!;
+    expect({ dx: rect.x - block.x, dy: rect.y - block.y }).toEqual({ dx: 0, dy: 400 });
+    expect(h.store.selection.size).toBe(2);
+  });
+
+  test("pasting the same payload twice copies the blocks twice", async () => {
+    const h = setup();
+    for (let i = 0; i < 2; i++) {
+      const { e } = clipboardEvent({ [CANVAS_MIME]: JSON.stringify(fromChannel2()) });
+      handlePaste(h.store, e);
+      await tick();
+      await tick();
+    }
+    expect(h.calls).toEqual(["copy:5,6", "copy:5,6"]);
+    const blocks = [...h.store.docState.elements.values()].filter((x) => x.type === "block");
+    expect(new Set(blocks.map((b) => b.columnId)).size).toBe(4);
+  });
+
+  test("a refused copy still pastes the other elements and says why", async () => {
+    const h = setup({
+      copyBlocks: async () => {
+        throw new Error("You do not have permission to add to this channel.");
+      },
+    });
+    const { e } = clipboardEvent({ [CANVAS_MIME]: JSON.stringify(fromChannel2()) });
+    handlePaste(h.store, e);
+    await tick();
+    await tick();
+    expect(h.errors).toEqual(["You do not have permission to add to this channel."]);
+    expect([...h.store.docState.elements.values()].map((x) => x.type)).toEqual(["rect"]);
+  });
+
+  test("a payload from this channel doesn't go to the server", () => {
+    const h = setup();
+    const { e } = clipboardEvent({ [CANVAS_MIME]: JSON.stringify(fromChannel2(1)) });
+    expect(handlePaste(h.store, e)).toBe(true);
+    expect(h.calls).toEqual([]);
+    expect(h.store.docState.elements.size).toBe(3);
   });
 
   test("a desktop file drop uploads at the drop point", async () => {

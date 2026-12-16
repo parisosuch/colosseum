@@ -1,11 +1,13 @@
 // The canvas's clipboard and drop handlers. Copy and cut put the selection on
 // the clipboard under the canvas MIME type with a plain-text version; paste
 // reads it back. Content from outside the canvas (links, images, files, text),
-// pasted or dropped, goes to paste-ingest.ts.
+// pasted or dropped, goes to paste-ingest.ts, and so does a paste from another
+// channel's canvas that carries blocks.
 
 import {
   CANVAS_MIME,
   clipboardText,
+  foreignBlockIds,
   parseClipboard,
   pasteClipboard,
   type CanvasClipboard,
@@ -14,7 +16,7 @@ import { viewCenter, type Point } from "@/lib/canvas/camera";
 import { readPasteContent, type TransferLike } from "@/lib/canvas/paste-content";
 import { copyPayload, deleteSelection } from "./actions";
 import type { CanvasStore } from "./canvas-store";
-import { canIngest, ingestContent } from "./paste-ingest";
+import { canIngest, ingestContent, pasteFromChannel } from "./paste-ingest";
 
 // The last copy from this page. A browser that doesn't keep our MIME type on
 // the system clipboard still hands back the plain text, and that text is how
@@ -46,6 +48,12 @@ export function handlePaste(store: CanvasStore, e: ClipboardEvent): boolean {
     (lastCopy && e.clipboardData.getData("text/plain") === lastCopy.text ? lastCopy.payload : null);
   if (clip) {
     e.preventDefault();
+    // Blocks from another channel need copying into this one first, which is
+    // a trip to the server.
+    if (canIngest(store) && foreignBlockIds(clip, store.channelId).length > 0) {
+      void pasteFromChannel(store, clip, pasteTarget(store));
+      return true;
+    }
     store.undo.stopCapturing();
     const ids = pasteClipboard(
       store.doc,

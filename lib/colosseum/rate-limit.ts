@@ -45,12 +45,12 @@ export function createRateLimiter(config: () => RateLimitConfig): RateLimiter {
   };
 }
 
-// Requests allowed per window per user, and the window length (ms).
-// `API_RATE_LIMIT=0` (or blank) disables limiting entirely.
+// Requests allowed per window per user, and the window length (ms). There is
+// no limit unless API_RATE_LIMIT is set to a positive number; unset, blank or 0
+// all leave the API unlimited.
 function apiConfig(): RateLimitConfig {
-  const raw = process.env.API_RATE_LIMIT;
   return {
-    limit: raw !== undefined && raw !== "" ? Number(raw) : 100,
+    limit: Number(process.env.API_RATE_LIMIT) || 0,
     windowMs: Number(process.env.API_RATE_WINDOW_MS) || 60_000,
   };
 }

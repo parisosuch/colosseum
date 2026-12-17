@@ -45,7 +45,7 @@ services:
       # a plain link block. A token needs no scopes; it only reads public data.
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       # Runtime toggles, read at request time so they can change without a
-      # rebuild. Unset → their in-app defaults (sign-ups open; 100 req / 60s).
+      # rebuild. Unset → sign-ups open and no API rate limit.
       DISABLE_SIGNUPS: ${DISABLE_SIGNUPS:-}
       API_RATE_LIMIT: ${API_RATE_LIMIT:-}
       API_RATE_WINDOW_MS: ${API_RATE_WINDOW_MS:-}

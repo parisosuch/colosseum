@@ -31,3 +31,28 @@ export function htmlSourceTooLarge(source: string): boolean {
   if (source.length * 3 <= HTML_BLOCK_MAX_BYTES) return false;
   return htmlSourceBytes(source) > HTML_BLOCK_MAX_BYTES;
 }
+
+// Pasted text that is a whole HTML document, which the add-block flow offers
+// as an HTML block rather than a text block. A fragment stays text.
+export function isHtmlDocument(text: string): boolean {
+  return /^\s*<(!doctype\s+html|html)[\s>]/i.test(text);
+}
+
+// A dropped or picked .html file. Browsers report text/html for these, but the
+// name decides when the type is missing.
+export function isHtmlFile(file: { name: string; type: string }): boolean {
+  return file.type === "text/html" || /\.html?$/i.test(file.name);
+}
+
+// The title to send with an uploaded .html file: none when the page has its
+// own <title> (the server uses that), otherwise the file name without `.html`.
+export function htmlFileTitle(name: string, html: string): string | undefined {
+  if (/<title[^>]*>\s*[^<\s]/i.test(html)) return undefined;
+  return name.replace(/\.html?$/i, "") || undefined;
+}
+
+// What to tell someone whose block saved but whose Tailwind classes didn't
+// compile. The block still renders, without the Tailwind styles.
+export function tailwindErrorMessage(error: string): string {
+  return `Block added without its Tailwind styles. Tailwind couldn't compile the page's classes: ${error}`;
+}

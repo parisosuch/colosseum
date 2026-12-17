@@ -2,6 +2,7 @@
 
 import { Dispatch, SetStateAction, useEffect, useState, useRef } from "react";
 import {
+  uploadHtmlColumnAction,
   uploadURLColumnAction,
   uploadTextColumnAction,
   uploadImageColumnAction,
@@ -12,6 +13,13 @@ import {
 } from "@/lib/colosseum/actions";
 import type { Column } from "@/lib/colosseum/column";
 import { columnLimitMessage } from "@/lib/quota";
+import {
+  HTML_BLOCK_MAX_BYTES,
+  htmlFileTitle,
+  htmlSourceTooLarge,
+  isHtmlFile,
+  tailwindErrorMessage,
+} from "@/lib/html-block";
 import { imageSrcFromHtml, instagramRef, isURL } from "@/lib/utils";
 import { resumeVideoUploads, startVideoUpload, type UploadHandlers } from "@/lib/resumable-upload";
 import type { SessionUser } from "@/components/channel-board";
@@ -156,21 +164,24 @@ export function useColumnUpload({
       const isPdf = f.type === PDF_TYPE;
       const isVideo = ALLOWED_VIDEO_TYPES.includes(f.type);
       const isMd = isMarkdownFile(f);
-      if (!isImage && !isPdf && !isVideo && !isMd) {
+      const isHtml = isHtmlFile(f);
+      if (!isImage && !isPdf && !isVideo && !isMd && !isHtml) {
         toast.error(
-          `${f.name}: only image files (PNG, JPEG, GIF, WebP, AVIF), videos (MP4, WebM, MOV, OGG), PDFs, or Markdown (.md) files are supported.`,
+          `${f.name}: only image files (PNG, JPEG, GIF, WebP, AVIF), videos (MP4, WebM, MOV, OGG), PDFs, Markdown (.md) or HTML (.html) files are supported.`,
         );
       } else if (
-        isMd
-          ? f.size > MAX_MD_BYTES
-          : isPdf
-            ? f.size > MAX_PDF_BYTES
-            : isVideo
-              ? f.size > MAX_VIDEO_BYTES
-              : f.size > MAX_IMAGE_BYTES
+        isHtml
+          ? f.size > HTML_BLOCK_MAX_BYTES
+          : isMd
+            ? f.size > MAX_MD_BYTES
+            : isPdf
+              ? f.size > MAX_PDF_BYTES
+              : isVideo
+                ? f.size > MAX_VIDEO_BYTES
+                : f.size > MAX_IMAGE_BYTES
       ) {
         toast.error(
-          `${f.name} is too large (max ${isMd ? "256KB" : isPdf ? "25MB" : isVideo ? "100MB" : "10MB"}).`,
+          `${f.name} is too large (max ${isHtml ? "1MB" : isMd ? "256KB" : isPdf ? "25MB" : isVideo ? "100MB" : "10MB"}).`,
         );
       } else {
         valid.push(f);
@@ -192,7 +203,27 @@ export function useColumnUpload({
     const created: Column[] = [];
     try {
       for (const f of rest) {
-        if (isMarkdownFile(f)) {
+        if (isHtmlFile(f)) {
+          const html = await f.text();
+          if (html.includes("\u0000")) {
+            toast.error(`${f.name}: not a text file.`);
+          } else if (htmlSourceTooLarge(html)) {
+            toast.error(`${f.name} is too large (max 1MB).`);
+          } else {
+            const saved = await uploadHtmlColumnAction({
+              channelId: channel.id,
+              html,
+              title: htmlFileTitle(f.name, html),
+            });
+            created.push(saved.block);
+            if (saved.tailwindError) {
+              toast.warning(`${f.name}: ${tailwindErrorMessage(saved.tailwindError)}`, {
+                duration: Infinity,
+                closeButton: true,
+              });
+            }
+          }
+        } else if (isMarkdownFile(f)) {
           const md = await f.text();
           // A binary file renamed .md reads as garbage with NUL bytes — reject
           // it rather than storing a non-text blob.
@@ -497,7 +528,7 @@ export default function ColumnInput({
               upload
               <input
                 type="file"
-                accept="image/*,video/mp4,video/webm,video/quicktime,video/ogg,application/pdf,.md,.markdown,text/markdown"
+                accept="image/*,video/mp4,video/webm,video/quicktime,video/ogg,application/pdf,.md,.markdown,text/markdown,.html,.htm,text/html"
                 multiple
                 // sr-only, not hidden: `display:none` takes the input out of
                 // the tab order, which left no keyboard path to uploading at

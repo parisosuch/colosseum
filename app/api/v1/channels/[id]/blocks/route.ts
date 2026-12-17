@@ -8,6 +8,7 @@ import {
   authorizeChannelContribute,
   authorizeChannelRead,
   createFileBlock,
+  htmlSaveErrorResponse,
   json,
 } from "@/lib/colosseum/api-auth";
 import { assertColumnQuota } from "@/lib/colosseum/admin";
@@ -22,6 +23,7 @@ import {
   uploadTextColumn,
   uploadURLColumn,
 } from "@/lib/colosseum/column";
+import { createHtmlBlock } from "@/lib/colosseum/html-block";
 import { triggerScreenshotCapture } from "@/lib/colosseum/screenshot";
 import { ingestUrlColumn } from "@/lib/colosseum/ingest";
 import { normalizeTags } from "@/lib/tags";
@@ -86,6 +88,7 @@ export async function GET(req: Request, { params }: Ctx) {
 //   { "type": "text", "text": "..." }
 //   { "type": "url", "url": "https://..." }
 //   { "type": "image", "image": "https://...(public url)" }
+//   { "type": "html", "html": "<!doctype html>...", "title": "..." }
 // A url block's preview captures in the background (skipped if this URL is
 // already cached) — poll GET .../blocks/:id and watch for `preview` to land.
 export async function POST(req: Request, { params }: Ctx) {
@@ -151,6 +154,8 @@ export async function POST(req: Request, { params }: Ctx) {
 
   try {
     let block;
+    // Set for an html block: the Tailwind compile error, or null.
+    let tailwindError: string | null | undefined;
     if (type === "text") {
       if (typeof body.text !== "string" || !body.text.trim()) {
         return apiError("`text` is required for a text block.", 400);
@@ -206,8 +211,19 @@ export async function POST(req: Request, { params }: Ctx) {
       const result = await createFileBlock(channelId, { url: source.trim() }, auth.userId);
       if (result instanceof NextResponse) return result;
       block = result;
+    } else if (type === "html") {
+      // Source up to 1 MB, served sandboxed at /api/html/<id>. The title
+      // defaults to the document's <title>.
+      ({ block, tailwindError } = await createHtmlBlock({
+        userId: auth.userId,
+        channelId,
+        html: body.html as string,
+        title: typeof body.title === "string" ? body.title : undefined,
+      }));
+      // Re-read with the source, which a plain read leaves out.
+      block = (await getColumn(block.id, { html: false })) ?? block;
     } else {
-      return apiError("`type` must be one of: text, url, image, pdf, video.", 400);
+      return apiError("`type` must be one of: text, url, image, pdf, video, html.", 400);
     }
     // The upload helpers take no tags, so this is a second write — the same two
     // steps the web app makes when adding a block and then tagging it.
@@ -219,8 +235,16 @@ export async function POST(req: Request, { params }: Ctx) {
       "channels.id.blocks.POST",
       `created ${type} block ${block.id} in channel ${channelId} for user ${auth.userId}`,
     );
-    return json({ block: await attachPreview(block) }, 201);
+    return json(
+      {
+        block: await attachPreview(block),
+        ...(tailwindError !== undefined ? { tailwind_error: tailwindError } : {}),
+      },
+      201,
+    );
   } catch (e) {
+    const refused = htmlSaveErrorResponse(e);
+    if (refused) return refused;
     logError(
       "channels.id.blocks.POST",
       `failed to create ${type} block in channel ${channelId}`,

@@ -63,6 +63,7 @@ import {
 } from "@/lib/colosseum/channel";
 import { getOwnerByHandle, resolveCreateOwner } from "@/lib/colosseum/owner";
 import {
+  assertColumnQuota,
   getAppSettings,
   getColumnQuota,
   getInviteQuota,
@@ -105,6 +106,11 @@ import {
   uploadURLColumn,
 } from "@/lib/colosseum/column";
 import { putImageBlobFromUrl } from "@/lib/colosseum/blob";
+import {
+  createHtmlBlock,
+  htmlBlockAllowedOrigins,
+  updateHtmlBlock,
+} from "@/lib/colosseum/html-block";
 import { triggerScreenshotCapture } from "@/lib/colosseum/screenshot";
 import { ingestUrlColumn } from "@/lib/colosseum/ingest";
 import { parseColosseumLink } from "@/lib/colosseum/resolve";
@@ -194,7 +200,35 @@ const EDITABLE_BY_TYPE: Record<string, string[]> = {
   // know that to trust it.
   pdf: ["title", "description"],
   video: ["title", "description"],
+  // `html` goes through updateHtmlBlock, not this list's plain write.
+  html: ["title", "description"],
 };
+
+// What create_block and update_block tell an agent about writing an html
+// block, so the page it writes renders. It names the CDNs this instance
+// allows, which a hoster can change.
+function htmlBlockGuide(): string {
+  const origins = htmlBlockAllowedOrigins();
+  const cdns = origins.length
+    ? `Scripts, stylesheets, fonts and fetch() may load only from ${origins.join(", ")}.`
+    : "Scripts, stylesheets, fonts and fetch() can't load anything from other origins.";
+  return (
+    "An html block is a page you write, up to 1 MB: a full document " +
+    "(<!doctype html>...) or a fragment, which gets a minimal <html> shell. " +
+    "It runs in a sandboxed iframe with an opaque origin: inline <script> and " +
+    "<style> work, forms, popups and alert() work, but cookies, localStorage, " +
+    "and calls back to this app don't. " +
+    cdns +
+    " Images and media load from any https URL. " +
+    "Tailwind v4 utility classes work without a <script> tag: they're " +
+    "compiled on the server when the block is saved. No eval or new " +
+    "Function, so libraries that compile at runtime (Babel standalone) won't " +
+    "run. The title defaults to the document's <title>. The result carries " +
+    "`tailwind_error`: null when the classes compiled, otherwise the " +
+    "compiler's message. The block is saved either way, so fix the source " +
+    "and update it."
+  );
+}
 
 const handler = createMcpHandler(
   (server) => {
@@ -1304,11 +1338,16 @@ const handler = createMcpHandler(
           "or a direct image each become that kind of block, with its details " +
           "fetched and stored. Anything else stays a plain link with a " +
           "screenshot. The returned block's `type` says which it became — it is " +
-          "often not `url`. Pass `detect: false` to force a plain link block.",
+          "often not `url`. Pass `detect: false` to force a plain link block.\n\n" +
+          '`type: "html"` takes the page source in `html` and an optional ' +
+          "`title`. " +
+          htmlBlockGuide(),
         inputSchema: {
           channelId: z.number().int(),
-          type: z.enum(["text", "url", "image", "pdf", "video"]),
+          type: z.enum(["text", "url", "image", "pdf", "video", "html"]),
           text: z.string().optional(),
+          html: z.string().optional(),
+          title: z.string().optional(),
           url: z.string().optional(),
           image: z.string().optional(),
           pdf: z.string().optional(),
@@ -1321,8 +1360,10 @@ const handler = createMcpHandler(
         async (
           args: {
             channelId: number;
-            type: "text" | "url" | "image" | "pdf" | "video";
+            type: "text" | "url" | "image" | "pdf" | "video" | "html";
             text?: string;
+            html?: string;
+            title?: string;
             url?: string;
             image?: string;
             pdf?: string;
@@ -1333,12 +1374,28 @@ const handler = createMcpHandler(
           { userId },
         ) => {
           const channel = await requireChannel(userId, args.channelId, "contribute");
+          // The same per-user block quota the web app and REST enforce, for
+          // every type, with the same message.
+          await assertColumnQuota(userId);
           const base = { created_by: userId, channel_id: args.channelId };
 
           // The three creates funnel into one variable so tags are applied once
           // at the end, rather than repeated down each branch.
           let created: Column;
-          if (args.type === "text") {
+          // Set for an html block: the Tailwind compile error, or null.
+          let tailwindError: string | null | undefined;
+          if (args.type === "html") {
+            // The save path checks the size cap, the channel and the block
+            // quota, and throws the message to report.
+            ({ block: created, tailwindError } = await createHtmlBlock({
+              userId,
+              channelId: args.channelId,
+              html: args.html ?? "",
+              title: args.title,
+            }));
+            // Re-read with the source, which a plain read leaves out.
+            created = (await getColumn(created.id, { html: false })) ?? created;
+          } else if (args.type === "text") {
             if (!args.text?.trim()) throw new Error("`text` is required for a text block.");
             created = await uploadTextColumn({ ...base, text: args.text });
           } else if (args.type === "url") {
@@ -1391,7 +1448,10 @@ const handler = createMcpHandler(
             await updateColumnTags(created.id, tags);
             created = (await getColumn(created.id, { html: false })) ?? created;
           }
-          return { block: await attachPreview(created) };
+          return {
+            block: await attachPreview(created),
+            ...(tailwindError !== undefined ? { tailwind_error: tailwindError } : {}),
+          };
         },
       ),
     );
@@ -1414,12 +1474,15 @@ const handler = createMcpHandler(
           "Update a block in a channel you own. Omitted fields are unchanged. " +
           "`tags` replaces the whole list, so pass the tags you want to keep; " +
           "an empty array clears them. Tags are alphanumeric with dashes — " +
-          "anything else is stripped.",
+          "anything else is stripped.\n\n" +
+          "For an html block, `html` replaces the whole page source. " +
+          htmlBlockGuide(),
         inputSchema: {
           id: z.number().int(),
           title: z.string().optional(),
           description: z.string().optional(),
           text: z.string().optional(),
+          html: z.string().optional(),
           url: z.string().optional(),
           image: z.string().optional(),
           tags: z.array(z.string()).optional(),
@@ -1432,6 +1495,7 @@ const handler = createMcpHandler(
             title?: string;
             description?: string;
             text?: string;
+            html?: string;
             url?: string;
             image?: string;
             tags?: string[];
@@ -1439,6 +1503,7 @@ const handler = createMcpHandler(
           { userId },
         ) => {
           const block = await requireBlock(userId, args.id, "write");
+          const html = block.type === "html" ? args.html : undefined;
           const allowed = EDITABLE_BY_TYPE[block.type] ?? ["title", "description"];
           const updates: Record<string, string> = {};
           for (const key of allowed) {
@@ -1448,22 +1513,37 @@ const handler = createMcpHandler(
           // Tags are a string[] on every type, so they're written separately
           // from the field loop. Presence is what counts — `[]` clears them.
           const tags = args.tags !== undefined ? normalizeTags(args.tags) : null;
-          if (Object.keys(updates).length === 0 && tags === null) {
-            throw new Error(`No editable fields provided. Allowed: ${allowed.join(", ")}, tags.`);
+          if (Object.keys(updates).length === 0 && tags === null && html === undefined) {
+            const extra = block.type === "html" ? ", html" : "";
+            throw new Error(
+              `No editable fields provided. Allowed: ${allowed.join(", ")}${extra}, tags.`,
+            );
+          }
+          // The source first, so a refused save (size, rate) leaves the rest
+          // of the block as it was.
+          let tailwindError: string | null | undefined;
+          if (html !== undefined) {
+            ({ tailwindError } = await updateHtmlBlock({ userId, blockId: args.id, html }));
           }
           if (tags !== null) await updateColumnTags(args.id, tags);
 
-          const updated = await attachPreview(
-            Object.keys(updates).length > 0
-              ? await updateColumn(args.id, updates)
-              : (await getColumn(args.id, { html: false }))!,
-          );
+          // An html block is re-read after a write too, because a plain write
+          // returns it without its source.
+          let written =
+            Object.keys(updates).length > 0 ? await updateColumn(args.id, updates) : null;
+          if (!written || block.type === "html") {
+            written = (await getColumn(args.id, { html: false }))!;
+          }
+          const updated = await attachPreview(written);
           // A new url means a new preview to capture; skips itself if this URL
           // is already cached.
           if (block.type === "url" && typeof updates.url === "string") {
             triggerScreenshotCapture(updates.url, userId);
           }
-          return { block: updated };
+          return {
+            block: updated,
+            ...(tailwindError !== undefined ? { tailwind_error: tailwindError } : {}),
+          };
         },
       ),
     );

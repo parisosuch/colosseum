@@ -5,7 +5,19 @@ import { useRouter } from "next/navigation";
 import { ChevronLeftIcon, ImageIcon, PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
-import { getMyProfileAction, uploadTextColumnAction } from "@/lib/colosseum/actions";
+import {
+  getMyProfileAction,
+  uploadHtmlColumnAction,
+  uploadTextColumnAction,
+} from "@/lib/colosseum/actions";
+import {
+  HTML_BLOCK_MAX_BYTES,
+  htmlFileTitle,
+  htmlSourceTooLarge,
+  isHtmlDocument,
+  isHtmlFile,
+  tailwindErrorMessage,
+} from "@/lib/html-block";
 import { isURL } from "@/lib/utils";
 import type { Channel } from "@/lib/colosseum/channel";
 import type { Column } from "@/lib/colosseum/column";
@@ -24,8 +36,9 @@ export type PickableChannel = { id: number; title: string; private: boolean };
 
 // Shared state machine for the quick-add flow: paste/type block content,
 // Continue, then pick which channel to drop it in. A URL becomes a link block
-// (and kicks off a screenshot), an image/video/PDF becomes a media block, anything
-// else a text block. Both the mobile drawer and the desktop modal drive this
+// (and kicks off a screenshot), an image/video/PDF becomes a media block, a
+// pasted HTML document or an .html file an HTML block, anything else a text
+// block. Both the mobile drawer and the desktop modal drive this
 // exact hook + body, so the behaviour can never drift — only the shell differs.
 //
 // With `channelId` the flow skips the channel step and adds straight to that
@@ -39,11 +52,14 @@ export function useAddBlockFlow(
   const [step, setStep] = useState<"content" | "channel" | "new-channel">("content");
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  // A pasted HTML document is offered as an HTML block; this keeps it text.
+  const [htmlAsText, setHtmlAsText] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [channelQuery, setChannelQuery] = useState("");
   const router = useRouter();
 
   const hasContent = file != null || text.trim() !== "";
+  const pastedHtml = file == null && !htmlAsText && isHtmlDocument(text);
   const q = channelQuery.trim().toLowerCase();
   const filteredChannels = q ? channels.filter((c) => c.title.toLowerCase().includes(q)) : channels;
 
@@ -51,6 +67,7 @@ export function useAddBlockFlow(
     setStep("content");
     setText("");
     setFile(null);
+    setHtmlAsText(false);
     setSubmitting(false);
     setChannelQuery("");
   };
@@ -62,7 +79,11 @@ export function useAddBlockFlow(
 
   const pickFile = (selected: File | undefined) => {
     if (!selected) return;
-    const problem = fileProblem(selected);
+    const problem = isHtmlFile(selected)
+      ? selected.size > HTML_BLOCK_MAX_BYTES
+        ? "That file is too large (max 1MB)."
+        : null
+      : fileProblem(selected);
     if (problem) {
       toast.error(problem);
       return;
@@ -76,17 +97,39 @@ export function useAddBlockFlow(
     setSubmitting(true);
     try {
       let added: Column;
-      if (file) {
+      let tailwindError: string | null = null;
+      if (file && isHtmlFile(file)) {
+        const html = await file.text();
+        // Checked again here because a file's size counts bytes before any
+        // decoding, and the server's cap counts the UTF-8 source.
+        if (htmlSourceTooLarge(html)) throw new Error("That file is too large (max 1MB).");
+        ({ block: added, tailwindError } = await uploadHtmlColumnAction({
+          channelId,
+          html,
+          title: htmlFileTitle(file.name, html),
+        }));
+      } else if (file) {
         added = await createFileBlock(channelId, file);
       } else if (isURL(text)) {
         // Warms a plain link's screenshot in the background, so the preview is
         // ready by the time the channel is opened.
         added = await createUrlBlock(channelId, text);
+      } else if (pastedHtml) {
+        if (htmlSourceTooLarge(text)) throw new Error("That HTML is too large (max 1MB).");
+        ({ block: added, tailwindError } = await uploadHtmlColumnAction({ channelId, html: text }));
       } else {
         added = await uploadTextColumnAction({ channelId, text });
       }
       options.onAdded?.(added);
-      toast.success("Block added.");
+      if (tailwindError) {
+        // Stays until dismissed: it carries the compiler's message to read.
+        toast.warning(tailwindErrorMessage(tailwindError), {
+          duration: Infinity,
+          closeButton: true,
+        });
+      } else {
+        toast.success("Block added.");
+      }
       onOpenChange(false);
       return true;
     } catch (e) {
@@ -127,6 +170,9 @@ export function useAddBlockFlow(
     file,
     setFile,
     pickFile,
+    pastedHtml,
+    htmlAsText,
+    setHtmlAsText,
     submitting,
     channelQuery,
     setChannelQuery,
@@ -166,6 +212,9 @@ export function AddBlockBody({
     file,
     setFile,
     pickFile,
+    pastedHtml,
+    htmlAsText,
+    setHtmlAsText,
     submitting,
     channelQuery,
     setChannelQuery,
@@ -176,6 +225,8 @@ export function AddBlockBody({
     addToNewChannel,
     fixedChannelId,
   } = flow;
+  // A pasted document can go in as either kind; the row says which and flips it.
+  const showHtmlChoice = file == null && isHtmlDocument(text);
   // Continue goes to the channel picker, or straight in when the channel is
   // already decided.
   const advance = () => {
@@ -191,6 +242,8 @@ export function AddBlockBody({
           onChange={(e) => {
             setText(e.target.value);
             if (e.target.value) setFile(null);
+            // A new document gets offered as HTML again.
+            if (!e.target.value.trim()) setHtmlAsText(false);
           }}
           onPaste={(e) => {
             const img = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
@@ -211,6 +264,30 @@ export function AddBlockBody({
           className="min-h-28 resize-none p-3 leading-normal"
         />
 
+        {/* The status region stays mounted so a screen reader hears the
+            offer when a paste turns it on. */}
+        <div
+          className={
+            showHtmlChoice
+              ? "flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground"
+              : "sr-only"
+          }
+        >
+          <output>
+            {pastedHtml ? "Adds as an HTML block." : showHtmlChoice ? "Adds as a text block." : ""}
+          </output>
+          {showHtmlChoice ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setHtmlAsText(!htmlAsText)}
+            >
+              {pastedHtml ? "Add as text instead" : "Add as HTML instead"}
+            </Button>
+          ) : null}
+        </div>
+
         {file ? (
           // Keep a way back: the input unmounts once a file is picked, and the
           // next press uploads, so a mis-picked 100MB video had no exit short of
@@ -230,10 +307,10 @@ export function AddBlockBody({
         ) : (
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-sm text-sm text-muted-foreground underline focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
             <ImageIcon size={16} />
-            Upload an image, video, or PDF
+            Upload an image, video, PDF, or HTML file
             <input
               type="file"
-              accept="image/*,video/mp4,video/webm,video/quicktime,video/ogg,application/pdf"
+              accept="image/*,video/mp4,video/webm,video/quicktime,video/ogg,application/pdf,text/html,.html,.htm"
               className="sr-only"
               onChange={(e) => {
                 pickFile(e.target.files?.[0]);

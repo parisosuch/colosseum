@@ -9,6 +9,7 @@
 import { inArray } from "drizzle-orm";
 
 import { auth } from "@/lib/auth";
+import { htmlPreviewKey } from "@/lib/block-preview";
 import { db } from "@/lib/db";
 import {
   account,
@@ -22,6 +23,7 @@ import {
   inviteCode,
   inviteRedemption,
   owner,
+  screenshot,
   user,
   userProfile,
 } from "@/lib/db/schema";
@@ -90,6 +92,49 @@ export const CHANNELS = {
   // Private group owned by bob; alice is an invited member (see channelMember
   // insert below), so she can read + contribute but strangers cannot.
   bobGroup: { title: "Bob Group", tags: [] as string[] },
+  // HTML blocks to try the sandbox and editor against.
+  aliceHtml: { title: "HTML Sketches", tags: ["html"] },
+};
+
+// Sources for the seeded HTML blocks: a Tailwind card, a block that runs a
+// script inside the sandbox, and one in Alice's private channel so its signed
+// URL gets exercised. Titles come from each document's <title>.
+const HTML_SOURCES = {
+  tailwindCard: `<!doctype html>
+<title>Tailwind card</title>
+<div class="min-h-screen flex items-center justify-center bg-stone-100 p-8">
+  <div class="max-w-sm rounded-2xl bg-white p-6 shadow-lg">
+    <p class="text-xs font-semibold uppercase tracking-widest text-orange-600">Seeded</p>
+    <h1 class="mt-2 text-2xl font-bold text-stone-900">Compiled on the server</h1>
+    <p class="mt-3 text-stone-600">These classes are compiled when the block is saved, so the page loads no Tailwind runtime.</p>
+    <button class="mt-5 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white">Does nothing</button>
+  </div>
+</div>`,
+  counter: `<!doctype html>
+<title>Script counter</title>
+<style>
+  body { font: 16px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #111; color: #eee; }
+  button { font: inherit; padding: .6em 1.2em; border-radius: 999px; border: 0; background: #eee; color: #111; }
+  #origin { opacity: .6; font-size: 13px; }
+</style>
+<main style="text-align:center">
+  <p id="count" style="font-size:48px;margin:0">0</p>
+  <button id="add">Add one</button>
+  <p id="origin"></p>
+</main>
+<script>
+  let n = 0;
+  document.getElementById("add").onclick = () => {
+    document.getElementById("count").textContent = ++n;
+  };
+  // The sandbox gives the frame an opaque origin, so this reads "null".
+  document.getElementById("origin").textContent = "origin: " + window.origin;
+</script>`,
+  privateNote: `<!doctype html>
+<title>Private HTML note</title>
+<div class="p-8 font-serif text-lg text-stone-800">
+  <p>Only Alice can see this block. Its frame loads through a signed URL.</p>
+</div>`,
 };
 
 // Distinctive block titles so a search term matches exactly one seed block.
@@ -468,6 +513,61 @@ export async function seed(): Promise<void> {
     { column_id: alicePublicBlock.id, author_id: USERS.alice.id, body: COMMENTS.byAlice },
     { column_id: alicePublicBlock.id, author_id: USERS.bob.id, body: COMMENTS.byBob },
   ]);
+
+  // HTML blocks. Inserted directly, so they skip the save path: the Tailwind
+  // CSS compiles on first view, and nothing captures a card picture. Each gets
+  // the empty screenshot row a failed capture leaves, so the board shows the
+  // placeholder at once instead of polling for a picture that never comes.
+  // Saving one in the editor captures a real picture.
+  const [aliceHtml] = await db
+    .insert(channel)
+    .values({
+      title: CHANNELS.aliceHtml.title,
+      owned_by: USERS.alice.ownerId,
+      access: "public",
+      tags: CHANNELS.aliceHtml.tags,
+    })
+    .returning();
+  const htmlBlocks = await db
+    .insert(column)
+    .values([
+      {
+        type: "html",
+        title: "Tailwind card",
+        text: HTML_SOURCES.tailwindCard,
+        created_by: USERS.alice.id,
+        channel_id: aliceHtml.id,
+        tags: [],
+      },
+      {
+        type: "html",
+        title: "Script counter",
+        text: HTML_SOURCES.counter,
+        created_by: USERS.alice.id,
+        channel_id: aliceHtml.id,
+        tags: [],
+      },
+      {
+        type: "html",
+        title: "Private HTML note",
+        text: HTML_SOURCES.privateNote,
+        created_by: USERS.alice.id,
+        channel_id: alicePrivate.id,
+        tags: [],
+      },
+    ])
+    .returning({ id: column.id });
+  await db
+    .insert(screenshot)
+    .values(
+      htmlBlocks.map((b) => ({
+        url: htmlPreviewKey(b.id),
+        image_url: null,
+        title: "",
+        description: "",
+      })),
+    )
+    .onConflictDoNothing();
 
   // -------------------------------------------------------------------------
   // Bulk world: many channels across all access modes, each with members,

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 
 import { POST as mcpPOST } from "@/app/api/[transport]/route";
-import { PATCH as blockPATCH } from "@/app/api/v1/blocks/[id]/route";
-import { POST as blocksPOST } from "@/app/api/v1/channels/[id]/blocks/route";
+import { GET as blockGET, PATCH as blockPATCH } from "@/app/api/v1/blocks/[id]/route";
+import { GET as searchGET } from "@/app/api/v1/search/route";
+import { GET as blocksGET, POST as blocksPOST } from "@/app/api/v1/channels/[id]/blocks/route";
 import { HTML_BLOCK_MAX_BYTES, htmlFileTitle, isHtmlDocument, isHtmlFile } from "@/lib/html-block";
 import { seed, USERS } from "@/scripts/seed";
 import { getColumnQuota, setUserLimits } from "./admin";
@@ -452,6 +453,70 @@ test("MCP: create_block and update_block take html", async () => {
   } finally {
     await setUserLimits(USERS.bob.id, { invite_limit: null, column_limit: null });
   }
+});
+
+test("lists and search leave html source out, get_block returns it", async () => {
+  const ch = await createChannel({
+    title: "HTML lists",
+    access: "public",
+    owned_by: USERS.alice.ownerId,
+  });
+  const source = "<!doctype html><title>Listless Quokka</title><p>big source</p>";
+  const { block } = await createHtmlBlock({
+    userId: USERS.alice.id,
+    channelId: ch.id,
+    html: source,
+  });
+  type Listed = { id: number; type: string; title?: string; text?: string };
+  const htmlIn = (blocks: Listed[]) => blocks.find((b) => b.id === block.id)!;
+
+  const auth = { Authorization: `Bearer ${aliceToken}` };
+  const restList = (await (
+    await blocksGET(
+      new Request(`http://localhost/api/v1/channels/${ch.id}/blocks`, { headers: auth }),
+      {
+        params: Promise.resolve({ id: String(ch.id) }),
+      },
+    )
+  ).json()) as { blocks: Listed[] };
+  expect(htmlIn(restList.blocks).title).toBe("Listless Quokka");
+  expect("text" in htmlIn(restList.blocks)).toBe(false);
+
+  const restSearch = (await (
+    await searchGET(
+      new Request("http://localhost/api/v1/search?q=Listless%20Quokka", { headers: auth }),
+    )
+  ).json()) as { blocks: Listed[] };
+  expect("text" in htmlIn(restSearch.blocks)).toBe(false);
+
+  const mcpListed = await mcpCall(aliceToken, "list_blocks", { channelId: ch.id });
+  expect(mcpListed.isError).toBeFalsy();
+  expect("text" in htmlIn((JSON.parse(mcpListed.text) as { blocks: Listed[] }).blocks)).toBe(false);
+
+  const mcpSearch = await mcpCall(aliceToken, "search", { query: "Listless Quokka" });
+  expect("text" in htmlIn((JSON.parse(mcpSearch.text) as { blocks: Listed[] }).blocks)).toBe(false);
+
+  const got = await mcpCall(aliceToken, "get_block", { id: block.id });
+  expect((JSON.parse(got.text) as { block: Listed }).block.text).toBe(source);
+  const restGot = (await (
+    await blockGET(new Request(`http://localhost/api/v1/blocks/${block.id}`, { headers: auth }), {
+      params: Promise.resolve({ id: String(block.id) }),
+    })
+  ).json()) as { block: Listed };
+  expect(restGot.block.text).toBe(source);
+});
+
+test("MCP: create_block and update_block tell agents to poll an html block's preview", async () => {
+  const tools = await mcpList(aliceToken);
+  expect(tools.find((t) => t.name === "create_block")!.description).toContain(
+    "A url or html block's preview screenshot",
+  );
+  expect(tools.find((t) => t.name === "update_block")!.description).toContain(
+    "recaptures its preview",
+  );
+  expect(tools.find((t) => t.name === "list_blocks")!.description).toContain(
+    "get_block returns it",
+  );
 });
 
 test("MCP: create_block holds the block quota for every type", async () => {

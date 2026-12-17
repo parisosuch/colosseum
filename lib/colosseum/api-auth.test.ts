@@ -41,12 +41,14 @@ import {
   Column,
   getChannelColumns,
   getColumn,
+  uploadHtmlColumn,
   uploadImageColumn,
   uploadTextColumn,
   uploadURLColumn,
 } from "./column";
+import { htmlPreviewKey } from "@/lib/block-preview";
 import { addChannelMemberByHandle, isChannelMember } from "./member";
-import { getScreenshot, upsertScreenshot } from "./screenshot-data";
+import { getScreenshot, htmlCapturesRunning, upsertScreenshot } from "./screenshot-data";
 
 beforeAll(async () => {
   await seed();
@@ -508,6 +510,92 @@ test("API block payloads carry the markdown source, not the rendered HTML", asyn
   const [listed] = await attachPreviews([block]);
   expect(listed.text).toBe("# hi");
   expect("html" in listed).toBe(false);
+});
+
+test("an html block's preview reads its own capture, in the same three states as a url's", async () => {
+  const ch = await createChannel({
+    title: "Html",
+    access: "public",
+    owned_by: USERS.alice.ownerId,
+  });
+  const block = await uploadHtmlColumn({
+    created_by: USERS.alice.id,
+    channel_id: ch.id,
+    html: "<p>page</p>",
+  });
+  const link = await uploadURLColumn({
+    created_by: USERS.alice.id,
+    channel_id: ch.id,
+    text: "https://example.com/html-preview-neighbour",
+  });
+  const both = async () => {
+    const single = (await attachPreview(block)).preview;
+    const listed = (await attachPreviews([block, link]))[0].preview;
+    expect(listed).toEqual(single);
+    return single;
+  };
+
+  // No row yet: still capturing.
+  expect(await both()).toBeNull();
+
+  const key = htmlPreviewKey(block.id);
+  await upsertScreenshot({ url: key, image_url: null, title: "", description: "" });
+  expect(await both()).toEqual({ failed: true });
+
+  await upsertScreenshot({
+    url: key,
+    image_url: "https://img/one.png",
+    title: "One",
+    description: "",
+  });
+  expect(await both()).toEqual({ image_url: "https://img/one.png", title: "One" });
+
+  // Saved again: the row pictures the old source until the recapture lands,
+  // so the block reads as capturing, the way the board shows it pending.
+  htmlCapturesRunning.add(block.id);
+  try {
+    expect(await both()).toBeNull();
+    // A url block's preview isn't touched by it.
+    await upsertScreenshot({
+      url: link.url!,
+      image_url: "https://img/l.png",
+      title: "L",
+      description: "",
+    });
+    expect((await attachPreviews([block, link]))[1].preview).toEqual({
+      image_url: "https://img/l.png",
+      title: "L",
+    });
+  } finally {
+    htmlCapturesRunning.delete(block.id);
+  }
+  expect(await both()).toEqual({ image_url: "https://img/one.png", title: "One" });
+});
+
+test("API lists leave an html block's source out, a single block keeps it", async () => {
+  const ch = await createChannel({ title: "Src", access: "public", owned_by: USERS.alice.ownerId });
+  const html = await uploadHtmlColumn({
+    created_by: USERS.alice.id,
+    channel_id: ch.id,
+    html: "<p>source</p>",
+  });
+  const note = await uploadTextColumn({
+    created_by: USERS.alice.id,
+    channel_id: ch.id,
+    text: "# n",
+  });
+
+  // The source-returning read the API uses carries the source...
+  const read = (await getColumn(html.id, { html: false }))!;
+  expect(read.text).toBe("<p>source</p>");
+  expect((await attachPreview(read)).text).toBe("<p>source</p>");
+
+  // ...and a list drops it, leaving a text block's markdown alone.
+  const listed = await attachPreviews(await getChannelColumns(ch.id, { html: false }));
+  const listedHtml = listed.find((b) => b.id === html.id)!;
+  expect("text" in listedHtml).toBe(false);
+  expect(listedHtml.title).toBe(read.title);
+  expect(listed.find((b) => b.id === note.id)!.text).toBe("# n");
 });
 
 test("API blocks and channels link to their pages under the channel owner's handle", async () => {

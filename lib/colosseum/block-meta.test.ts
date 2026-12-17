@@ -114,3 +114,17 @@ test("a share link unfurls a private block at the share URL, and asks not to be 
   expect(m.openGraph?.images?.[0]?.url).toBe("/api/media/abc/s/tok");
   expect(m.robots).toEqual({ index: false, follow: false });
 });
+
+test("an html block shares its captured picture as a square, and its full page keeps its own URL", () => {
+  const html = block({ type: "html", title: "Clock" });
+  const m = meta({
+    column: html,
+    previewUrl: "/api/media/shot",
+    path: "/paris/42/7/full",
+  });
+  expect(m.title).toBe("Clock · Colosseum");
+  expect(m.openGraph?.url).toBe("/paris/42/7/full");
+  // @ts-expect-error next types openGraph.images as a loose union
+  expect(m.openGraph?.images?.[0]).toMatchObject({ url: "/api/media/shot", width: 1200 });
+  expect(blockShareImage(html, null)).toBeNull();
+});

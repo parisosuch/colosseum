@@ -8,6 +8,7 @@ import { BlockMedia } from "@/components/column";
 import { useShare } from "@/components/share-context";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { previewKey } from "@/lib/block-preview";
 import { getCanvasBlocksAction, getUnplacedBlocksAction } from "@/lib/colosseum/canvas-actions";
 import type { Column } from "@/lib/colosseum/column";
 import type { ColumnScreenshot } from "@/lib/colosseum/screenshot-data";
@@ -253,7 +254,7 @@ export function BlocksPanel({
           <div className="relative" style={{ height: rows * ROW_HEIGHT - 12 }}>
             {visible.slice(firstRow * 2, lastRow * 2).map((c, i) => {
               const index = firstRow * 2 + i;
-              const shot = c.url ? screenshots.get(c.url) : undefined;
+              const shot = screenshots.get(previewKey(c) ?? "");
               const title = blockTitle(c, shot);
               return (
                 <div

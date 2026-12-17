@@ -1,9 +1,10 @@
-import { TimeoutError, type HTTPResponse } from "puppeteer";
+import { TimeoutError, type HTTPResponse, type Page } from "puppeteer";
 import puppeteer from "puppeteer-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import sharp from "sharp";
 
-import { createMedia, putBlob } from "./blob";
+import { htmlPreviewKey } from "@/lib/block-preview";
+import { createMedia, deleteMediaByUrl, putBlob } from "./blob";
 import { assertPublicUrl } from "./guarded-fetch";
 import { startGuardedProxy } from "./guarded-proxy";
 import { DESKTOP_UA, fetchOgFallback } from "./og-meta";
@@ -50,15 +51,45 @@ async function toSquarePng(buffer: Buffer, position: "top" | "centre"): Promise<
     .toBuffer();
 }
 
+// A document handed to Chromium in place of fetching `url` over the network:
+// the body and headers exactly as a route returned them.
+type ServedDocument = { body: string; headers: Record<string, string> };
+
+// Answer the page's first top-level navigation to `url` with `served`, and let
+// every other request (the document's scripts, styles, images) go out through
+// the guarded proxy as usual. The response headers are applied as if the
+// network had sent them, so an html block's sandbox CSP still holds.
+async function serveDocument(page: Page, url: string, served: ServedDocument): Promise<void> {
+  let answered = false;
+  await page.setRequestInterception(true);
+  page.on("request", (request) => {
+    if (
+      !answered &&
+      request.isNavigationRequest() &&
+      request.frame() === page.mainFrame() &&
+      request.url() === url
+    ) {
+      answered = true;
+      void request.respond({ status: 200, headers: served.headers, body: served.body });
+      return;
+    }
+    void request.continue();
+  });
+}
+
 /**
  * Capture a square PNG of the top of a web page.
  *
  * Used by `app/api/screenshot/route.ts`. Requires a launchable Chromium; in
  * minimal Linux/WSL environments the Chromium system libraries must be
  * installed first (see the README).
+ *
+ * With `served`, Chromium gets that document for `url` instead of fetching it,
+ * which is how an html block is captured without the app calling itself.
  */
 export async function captureWebsiteScreenshot(
   url: string,
+  served?: ServedDocument,
 ): Promise<{ image: Buffer; title: string; description: string }> {
   // Every request the page makes goes through the guarded proxy, which refuses
   // private and local addresses and pins each connection to the address it
@@ -87,6 +118,7 @@ export async function captureWebsiteScreenshot(
 
   try {
     const page = await browser.newPage();
+    if (served) await serveDocument(page, url, served);
     await page.setViewport({ width: SCREENSHOT_SIZE, height: SCREENSHOT_SIZE });
     await page.setUserAgent(DESKTOP_UA);
     await page.setExtraHTTPHeaders({ "Accept-Language": "en-US,en;q=0.9" });
@@ -256,4 +288,99 @@ export function triggerScreenshotCapture(url: string, ownerId: string): void {
   })().finally(() => inFlightCaptures.delete(url));
 
   inFlightCaptures.set(url, promise);
+}
+
+// --- HTML blocks ----------------------------------------------------------
+
+// An html block's card picture: its own document, rendered by the same Chromium
+// pipeline as a link and stored in the same `screenshot` cache under the
+// block's key (see lib/block-preview.ts), so boards poll and draw it the way
+// they do a link's.
+//
+// The document comes from /api/html/<id> on a freshly signed URL, called
+// in-process rather than over HTTP: the guarded proxy refuses the app's own
+// loopback address, and the in-process call returns exactly what the route
+// serves, sandbox CSP included. Chromium is told that document lives at the
+// block's real URL, so relative links in it resolve the way they do for a
+// viewer, and everything the document loads still goes through the proxy.
+async function captureHtmlBlock(blockId: number, ownerId: string): Promise<void> {
+  const key = htmlPreviewKey(blockId);
+  const [{ GET }, { htmlBlockOrigin, signHtmlBlock }, { NextRequest }] = await Promise.all([
+    import("@/app/api/html/[id]/route"),
+    import("./html-block"),
+    import("next/server"),
+  ]);
+  const origin =
+    htmlBlockOrigin() || process.env.BETTER_AUTH_URL?.trim() || "http://localhost:3000";
+  const url = new URL(`/api/html/${blockId}?t=${signHtmlBlock(blockId)}`, origin).toString();
+
+  const res = await GET(new NextRequest(url), {
+    params: Promise.resolve({ id: String(blockId) }),
+  });
+  // Deleted since the save: nothing to picture, and no row to leave behind.
+  if (res.status === 404) return;
+  if (res.status !== 200) throw new Error(`html block ${blockId} returned HTTP ${res.status}`);
+  const headers: Record<string, string> = {};
+  res.headers.forEach((value, name) => {
+    headers[name] = value;
+  });
+
+  const existing = await getScreenshot(key);
+  const { image, title } = await captureWebsiteScreenshot(url, {
+    body: await res.text(),
+    headers,
+  });
+  const sha256 = await putBlob(image, "image/png", ownerId);
+  const image_url = await createMedia(sha256, ownerId, "public");
+  await upsertScreenshot({ url: key, image_url, title, description: "" });
+  // Each edit replaces the picture; drop the old reference so its blob can GC.
+  if (existing?.image_url && existing.image_url !== image_url) {
+    await deleteMediaByUrl(existing.image_url);
+  }
+}
+
+// Blocks with a capture running, and those edited again while it ran. A save
+// during a capture can't join it, because the capture may already have read
+// the old source, so it queues exactly one more run after it.
+const htmlCaptures = new Set<number>();
+const htmlRecaptures = new Set<number>();
+
+// Capture an html block's card picture in the background, after every save of
+// its source. The caller doesn't wait on Chromium. A failure records a
+// null-image row only when there's no earlier picture to keep, so a poller
+// settles on "no preview" instead of spinning, and an edit that fails to
+// render leaves the last good picture up.
+export function triggerHtmlBlockCapture(blockId: number, ownerId: string): void {
+  // The test suite saves html blocks constantly and has no business launching
+  // Chromium for each one.
+  if (process.env.NODE_ENV === "test") return;
+  if (htmlCaptures.has(blockId)) {
+    htmlRecaptures.add(blockId);
+    return;
+  }
+  htmlCaptures.add(blockId);
+
+  void (async () => {
+    const startedAt = Date.now();
+    try {
+      await withCaptureSlot(() => captureHtmlBlock(blockId, ownerId));
+      logInfo(
+        "screenshot.capture",
+        `captured html block ${blockId} in ${Date.now() - startedAt}ms`,
+      );
+    } catch (e) {
+      logError("screenshot.capture", `html block ${blockId} failed`, e);
+      const key = htmlPreviewKey(blockId);
+      try {
+        if (!(await getScreenshot(key))?.image_url) {
+          await upsertScreenshot({ url: key, image_url: null, title: "", description: "" });
+        }
+      } catch (upsertError) {
+        logError("screenshot.capture", `failed to record failure for ${key}`, upsertError);
+      }
+    } finally {
+      htmlCaptures.delete(blockId);
+      if (htmlRecaptures.delete(blockId)) triggerHtmlBlockCapture(blockId, ownerId);
+    }
+  })();
 }

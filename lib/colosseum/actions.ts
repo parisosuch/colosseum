@@ -129,6 +129,7 @@ import {
 } from "./ingest";
 import { notifyChannelNested } from "./nest";
 import { getScreenshotsForUrls, ColumnScreenshot } from "./screenshot-data";
+import { readablePreviewKeys } from "./html-block-view";
 import {
   type ResolvedShare,
   type ShareLink,
@@ -1082,13 +1083,16 @@ export async function revokeShareLinkAction(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Screenshots — a public per-URL cache; safe to read for any URL.
+// Screenshots — a public per-URL cache; safe to read for any URL. An html
+// block's picture is keyed to the block instead and only returned to a viewer
+// who can read it (see readablePreviewKeys).
 // Returned as entries (a Map isn't needed on the wire); callers rebuild a Map.
 // ---------------------------------------------------------------------------
 export async function getScreenshotsForUrlsAction(
   urls: string[],
+  shareToken?: string | null,
 ): Promise<[string, ColumnScreenshot][]> {
-  const map = await getScreenshotsForUrls(urls);
+  const map = await getScreenshotsForUrls(await readablePreviewKeys(urls, shareToken));
   return [...map.entries()];
 }
 

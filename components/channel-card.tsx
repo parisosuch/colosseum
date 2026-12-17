@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import ColumnPreview from "@/components/column-preview";
 import { Badge } from "@/components/ui/badge";
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import type { Channel, ProfileChannelEntry, ViewerScope } from "@/lib/colosseum/channel";
 import { Column, getTopColumnsByChannel } from "@/lib/colosseum/column";
 import { getScreenshotsForUrls, type ColumnScreenshot } from "@/lib/colosseum/screenshot-data";
@@ -64,7 +65,7 @@ function ChannelColumnsView({
           >
             <ColumnPreview
               column={column}
-              screenshot={column.url ? (screenshots.get(column.url) ?? null) : null}
+              screenshot={screenshots.get(previewKey(column) ?? "") ?? null}
               // The strip scrolls horizontally at 250px a tile, so only the
               // leading few are on screen before the viewer scrolls it.
               priority={priority && i < EAGER_STRIP_PREVIEWS}
@@ -100,10 +101,7 @@ export async function buildChannelCards(
     PREVIEWS_PER_CHANNEL,
     viewer,
   );
-  const previewUrls = [...previewsById.values()]
-    .flat()
-    .filter((c) => c.type === "url" && c.url)
-    .map((c) => c.url!);
+  const previewUrls = previewKeys([...previewsById.values()].flat());
   const screenshots = await getScreenshotsForUrls(previewUrls);
 
   return entries.map(({ channel, handle: ownerHandle, memberOf }, cardIndex) => ({

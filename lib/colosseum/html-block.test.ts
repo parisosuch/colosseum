@@ -248,7 +248,7 @@ test("the 1 MB cap holds on create and on every text write, counted in bytes", a
       HtmlBlockTooLargeError,
     );
   }
-  expect((await getColumn(block.id))?.text).toBe(atCap);
+  expect((await getColumn(block.id, { html: false }))?.text).toBe(atCap);
 
   // The cap is an HTML block rule; a text block's markdown isn't held to it.
   const textBlock = await uploadTextColumn({

@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { previewKey } from "@/lib/block-preview";
 import { centerOn, viewCenter, type Point } from "@/lib/canvas/camera";
 import { placeBlock } from "@/lib/canvas/elements";
 import { setPopStateInterceptor } from "@/lib/canvas/popstate-gate";
@@ -708,7 +709,7 @@ export default function CanvasPage({
         viewerId={viewerId}
         setColumns={setModalColumns}
         channels={channels}
-        screenshot={openColumn?.url ? screenshots.get(openColumn.url) : undefined}
+        screenshot={openColumn ? screenshots.get(previewKey(openColumn) ?? "") : undefined}
         onPrev={() => {}}
         onNext={() => {}}
         hasPrev={false}

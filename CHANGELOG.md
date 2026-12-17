@@ -4,6 +4,18 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.2] - 2026-12-17
+
+### Fixed
+
+- Html blocks from the REST API and MCP now report their preview picture.
+  `preview` was always null for them, so an agent told to poll `get_block`
+  until the preview landed polled forever. After a source edit, `preview`
+  reads null until the new picture is captured, as the board shows it.
+- `list_blocks`, `search` and the REST list and search endpoints leave an html
+  block's source out of `text`. Each block carried up to 1 MB of source in
+  every list. `get_block` and `GET /api/v1/blocks/:id` still return it.
+
 ## [1.17.1] - 2026-12-17
 
 ### Added

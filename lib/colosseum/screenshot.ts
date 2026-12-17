@@ -8,7 +8,12 @@ import { createMedia, deleteMediaByUrl, putBlob } from "./blob";
 import { assertPublicUrl } from "./guarded-fetch";
 import { startGuardedProxy } from "./guarded-proxy";
 import { DESKTOP_UA, fetchOgFallback } from "./og-meta";
-import { getScreenshot, upsertScreenshot, ScreenshotRow } from "./screenshot-data";
+import {
+  getScreenshot,
+  htmlCapturesRunning,
+  upsertScreenshot,
+  ScreenshotRow,
+} from "./screenshot-data";
 import { logError, logInfo } from "@/lib/log";
 
 // Stealth patches the automation fingerprints (navigator.webdriver, the
@@ -339,10 +344,10 @@ async function captureHtmlBlock(blockId: number, ownerId: string): Promise<void>
   }
 }
 
-// Blocks with a capture running, and those edited again while it ran. A save
-// during a capture can't join it, because the capture may already have read
-// the old source, so it queues exactly one more run after it.
-const htmlCaptures = new Set<number>();
+// Blocks with a capture running (htmlCapturesRunning), and those edited again
+// while it ran. A save during a capture can't join it, because the capture may
+// already have read the old source, so it queues exactly one more run after it.
+const htmlCaptures = htmlCapturesRunning;
 const htmlRecaptures = new Set<number>();
 
 // Capture an html block's card picture in the background, after every save of

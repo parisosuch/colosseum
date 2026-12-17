@@ -1265,7 +1265,8 @@ const handler = createMcpHandler(
           "List a channel's blocks (public or owned), newest first. `limit` " +
           "and `offset` page through them, and `total` is the channel's whole " +
           "count — so a channel bigger than one page can be read to the end " +
-          "rather than sampled from the top.",
+          "rather than sampled from the top. An html block's source is left " +
+          "out of `text` here; get_block returns it.",
         inputSchema: {
           channelId: z.number().int(),
           limit: z.number().int().positive().optional(),
@@ -1358,9 +1359,10 @@ const handler = createMcpHandler(
           "Add a block to a channel you can contribute to (one you own, any open " +
           "channel, or a public/private channel you're a member of). Exactly one " +
           "of text/url/image/pdf/video must match `type`, each a URL for the " +
-          "server to fetch. A url block's preview screenshot " +
+          "server to fetch. A url or html block's preview screenshot " +
           "captures in the background, so it comes back null here — poll get_block " +
-          "until `preview` lands. Optional `tags` are alphanumeric with dashes; " +
+          "until `preview` lands: null while capturing, `{ failed: true }` if " +
+          "the capture failed, `{ image_url, title }` once it lands. Optional `tags` are alphanumeric with dashes; " +
           "anything else is stripped.\n\n" +
           BLOCK_LINKS +
           "\n\n" +
@@ -1506,7 +1508,9 @@ const handler = createMcpHandler(
           "`tags` replaces the whole list, so pass the tags you want to keep; " +
           "an empty array clears them. Tags are alphanumeric with dashes — " +
           "anything else is stripped.\n\n" +
-          "For an html block, `html` replaces the whole page source. " +
+          "For an html block, `html` replaces the whole page source and " +
+          "recaptures its preview in the background, so `preview` reads null " +
+          "until the new picture lands; poll get_block for it. " +
           htmlBlockGuide(),
         inputSchema: {
           id: z.number().int(),

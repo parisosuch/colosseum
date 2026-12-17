@@ -15,6 +15,12 @@ export type ColumnScreenshot = {
   captured_at: string | null;
 };
 
+// Html blocks with a capture of their card picture running in this process
+// (see triggerHtmlBlockCapture in ./screenshot). Lives here, away from
+// puppeteer, so the API can read it: while a block is in this set, its cached
+// row, if any, pictures the source from before the latest save.
+export const htmlCapturesRunning = new Set<number>();
+
 // Batch-fetch cached screenshot rows for many URLs, instead of one request per
 // column. Returns a map keyed by url; URLs without a cached screenshot are
 // simply absent from the map.

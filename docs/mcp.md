@@ -80,11 +80,16 @@ ownership. A group's channels count as yours on both counts.
 
 `create_block`/`update_block` field rules match the REST API: exactly one of
 `text`/`url`/`image` for creation (matching `type`), and only that type's
-field (plus `title`/`description`) on update. A url block's preview screenshot
-captures in the background, exactly as it does over REST: the tool returns
-immediately with `preview: null`, and `get_block` reports the same three states
-the REST API documents — `null` while capturing, `{ "failed": true }` after a
-permanent failure, `{ "image_url", "title" }` once it lands.
+field (plus `title`/`description`) on update. A url or html block's preview
+screenshot captures in the background, exactly as it does over REST: the tool
+returns immediately with `preview: null`, and `get_block` reports the same three
+states the REST API documents — `null` while capturing, `{ "failed": true }`
+after a permanent failure, `{ "image_url", "title" }` once it lands. An html
+block is recaptured each time `update_block` replaces its source, and reads
+`null` again until the new picture lands.
+
+`list_blocks` and `search` leave an html block's source out of `text`, since
+one block's source can run to 1 MB. `get_block` returns it.
 
 Channels and blocks come back with the same page links the REST API documents
 under "Page links" in [api.md](api.md): `page_url` on every channel and block,

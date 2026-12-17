@@ -3,7 +3,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { HTML_BLOCK_SANDBOX, htmlSourceTooLarge } from "@/lib/html-block";
-import { logInfo } from "@/lib/log";
+import { logError, logInfo } from "@/lib/log";
 import { assertColumnQuota } from "./admin";
 import {
   canContributeChannel,
@@ -291,10 +291,16 @@ export type HtmlBlockSaved = { block: Column; tailwindError: string | null };
 // Every step that follows a write of the source, on create and update alike:
 // compile its Tailwind, then recapture its card picture in the background.
 // The capture is imported lazily so puppeteer stays out of this module's graph,
-// which the /api/html route loads.
+// which the /api/html route loads. The import is awaited, not the capture, so
+// the capture is marked running before the save returns and an API response
+// for the saved block already reports its picture as pending.
 async function afterHtmlSave(block: Column, html: string): Promise<HtmlBlockSaved> {
   const tailwindError = await compileHtmlBlockCss(block.id, html);
-  void import("./screenshot").then((m) => m.triggerHtmlBlockCapture(block.id, block.created_by));
+  try {
+    (await import("./screenshot")).triggerHtmlBlockCapture(block.id, block.created_by);
+  } catch (e) {
+    logError("screenshot.capture", `couldn't start a capture of html block ${block.id}`, e);
+  }
   return { block, tailwindError };
 }
 

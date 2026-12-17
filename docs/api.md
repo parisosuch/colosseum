@@ -300,7 +300,8 @@ Find people, channels and blocks matching `?q=`. Optional `?limit=N` per kind,
 → `{ "profiles": [...], "channels": [...], "blocks": [...] }`
 
 Results are scoped to what the token can see: public things, plus channels you
-own or belong to. Nothing private leaks.
+own or belong to. Nothing private leaks. Blocks come back as they do from the
+channel list, so an html block has no `text`.
 
 This is the way to find a block. Listing every channel and matching client-side
 pulls most of a collection across the wire to locate one link. To read a whole
@@ -428,6 +429,9 @@ to the end instead of guessing: request `offset=0&limit=50`, then `offset=50`,
 until `offset + blocks.length` reaches `total`. Without an offset the newest
 `limit` blocks are a sample of a large channel rather than a listing of it.
 
+An html block in the list has no `text`: its source can run to 1 MB, so lists
+and search results leave it out. `GET /api/v1/blocks/:id` returns it.
+
 ### `POST /api/v1/channels/:id/blocks`
 
 Add a block to a channel you own. One of:
@@ -489,22 +493,27 @@ The block comes back with the source in `text`.
 
 → `201 { "block": { ..., "preview": null } }`
 
-> A url block's preview screenshot captures in the background — the create call
-> returns immediately with `preview: null` and doesn't block on it. Poll
-> `GET /api/v1/blocks/:id` and watch `preview`:
+> A url or html block's preview screenshot captures in the background — the
+> create call returns immediately with `preview: null` and doesn't block on it.
+> Poll `GET /api/v1/blocks/:id` and watch `preview`:
 >
 > - `null` — still capturing (or not triggered yet). Keep polling.
 > - `{ "failed": true }` — capture ran and failed permanently (dead site, DNS
 >   failure, etc). Stop polling.
 > - `{ "image_url": "...", "title": "..." }` — captured successfully.
 >
-> Skipped entirely if another block already has a cached preview for the same
-> URL. `text` and `image` blocks always have `preview: null`.
+> A url block's capture is skipped entirely if another block already has a
+> cached preview for the same URL. An html block is recaptured each time its
+> source is replaced, and `preview` reads `null` until the new picture lands;
+> if that capture fails, the block keeps its last picture. `text` and `image`
+> blocks always have `preview: null`.
 
 ### `GET /api/v1/blocks/:id`
 
 Fetch a block (visible if its channel is public or owned).
 → `{ "block": { ... } }`
+
+An html block comes back with its full source in `text`.
 
 ### `PATCH /api/v1/blocks/:id`
 

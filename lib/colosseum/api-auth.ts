@@ -78,7 +78,8 @@ import {
 } from "./comment";
 import { ApiToken, getMyApiTokens, revokeApiToken } from "./api-token";
 import { type InviteCode, createInviteCode, revokeInviteCode } from "./invite";
-import { getScreenshot, getScreenshotsForUrls } from "./screenshot-data";
+import { getScreenshot, getScreenshotsForUrls, htmlCapturesRunning } from "./screenshot-data";
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { assertColumnQuota, assertInviteQuota, getAdminUser } from "./admin";
 import { notifyChannelNested } from "./nest";
 import { checkRateLimit } from "./rate-limit";
@@ -1084,13 +1085,19 @@ export async function leaveChannel(
   return null;
 }
 
-// url blocks capture a preview asynchronously (see triggerScreenshotCapture in
-// ./screenshot); these attach whatever's currently cached so API clients can
-// poll a block until `preview` resolves instead of the API blocking on a
-// multi-second Puppeteer run.
+// url and html blocks capture a preview asynchronously (see
+// triggerScreenshotCapture and triggerHtmlBlockCapture in ./screenshot); these
+// attach whatever's currently cached so API clients can poll a block until
+// `preview` resolves instead of the API blocking on a multi-second Puppeteer
+// run.
 // - null            -> no row yet, still capturing (or never triggered) — keep polling.
 // - { failed: true } -> capture ran and failed permanently — stop polling.
 // - { image_url, title } -> captured successfully.
+//
+// An html block's picture is recaptured after every save of its source. While
+// that runs, the cached row still pictures the old source, so the block reads
+// as null, the way the board shows an edited card as pending until the new
+// picture lands. A recapture that fails keeps the last good picture.
 //
 // `page_url` and `full_page_url` are absolute links to the block's page and, for
 // an html block, its full-page view, so a client can link a person to it
@@ -1101,8 +1108,11 @@ export type BlockWithPreview = ApiBlock & {
   full_page_url: string | null;
 };
 
-function toPreview(row: { image_url: string | null; title: string | null } | undefined) {
+type PreviewRow = { image_url: string | null; title: string | null };
+
+function toPreview(block: Column, row: PreviewRow | undefined) {
   if (!row) return null;
+  if (block.type === "html" && htmlCapturesRunning.has(block.id)) return null;
   if (row.image_url) return { image_url: row.image_url, title: row.title ?? "" };
   return { failed: true } as const;
 }
@@ -1125,30 +1135,40 @@ function pageUrlsFor(block: Column, handle: string | undefined) {
 }
 
 export async function attachPreview(block: Column): Promise<BlockWithPreview> {
-  const isUrl = block.type === "url" && !!block.url;
+  const key = previewKey(block);
   const [shot, handles] = await Promise.all([
-    isUrl ? getScreenshot(block.url!) : Promise.resolve(null),
+    key ? getScreenshot(key) : Promise.resolve(null),
     channelOwnerHandles([block.channel_id]),
   ]);
   return {
     ...toApiBlock(block),
-    preview: isUrl ? toPreview(shot ?? undefined) : null,
+    preview: key ? toPreview(block, shot ?? undefined) : null,
     ...pageUrlsFor(block, handles.get(block.channel_id)),
   };
 }
 
-// One screenshot query and one owner-handle query for the whole list.
+function withoutSource(block: Column): Column {
+  const { text: _text, ...rest } = block;
+  return rest;
+}
+
+// A block in a list: list_blocks, search and the REST list endpoints. An html
+// block's source can run to 1 MB, so lists leave its `text` out; get_block and
+// GET /blocks/:id return it. One screenshot query and one owner-handle query
+// for the whole list.
 export async function attachPreviews(blocks: Column[]): Promise<BlockWithPreview[]> {
-  const urls = blocks.filter((b) => b.type === "url" && b.url).map((b) => b.url!);
   const [screenshots, handles] = await Promise.all([
-    getScreenshotsForUrls(urls),
+    getScreenshotsForUrls(previewKeys(blocks)),
     channelOwnerHandles(blocks.map((b) => b.channel_id)),
   ]);
-  return blocks.map((b) => ({
-    ...toApiBlock(b),
-    preview: b.type === "url" && b.url ? toPreview(screenshots.get(b.url)) : null,
-    ...pageUrlsFor(b, handles.get(b.channel_id)),
-  }));
+  return blocks.map((b) => {
+    const key = previewKey(b);
+    return {
+      ...toApiBlock(b.type === "html" ? withoutSource(b) : b),
+      preview: key ? toPreview(b, screenshots.get(key)) : null,
+      ...pageUrlsFor(b, handles.get(b.channel_id)),
+    };
+  });
 }
 
 // A channel as the REST API and the MCP tools return it, with `page_url`, the

@@ -72,6 +72,7 @@ import {
   uploadVideoColumn,
   uploadTextColumn,
 } from "./column";
+import { type HtmlBlockSaved, createHtmlBlock, updateHtmlBlock } from "./html-block";
 
 import { renderEmail, sendEmail } from "@/lib/email";
 
@@ -129,6 +130,7 @@ import {
 } from "./ingest";
 import { notifyChannelNested } from "./nest";
 import { getScreenshotsForUrls, ColumnScreenshot } from "./screenshot-data";
+import { readablePreviewKeys } from "./html-block-view";
 import {
   type ResolvedShare,
   type ShareLink,
@@ -774,6 +776,21 @@ export async function uploadTextColumnAction(input: {
   return uploadTextColumn({ created_by: userId, channel_id: input.channelId, text: input.text });
 }
 
+// An HTML block from a pasted document or a dropped/picked .html file. The
+// save path checks the size cap, the channel and the block quota itself, the
+// same as the REST API and MCP.
+export async function uploadHtmlColumnAction(input: {
+  channelId: number;
+  html: string;
+  title?: string;
+}): Promise<HtmlBlockSaved> {
+  const userId = await requireUserId();
+  if (!Number.isInteger(input.channelId)) {
+    throw new Error("Bad request.");
+  }
+  return createHtmlBlock({ userId, ...input });
+}
+
 // Takes FormData (channelId + file) because the image bytes are stored
 // server-side on local disk — the browser can't write to storage directly.
 export async function uploadImageColumnAction(formData: FormData): Promise<Column> {
@@ -865,7 +882,13 @@ export async function updateColumnDescriptionAction(
 // browser. Empty string when the block vanished mid-edit.
 export async function updateColumnTextAction(columnId: number, text: string): Promise<string> {
   const userId = await requireUserId();
-  await requireWritableBlock(columnId, userId);
+  const column = await requireWritableBlock(columnId, userId);
+  // An HTML block's source goes through its own save path, which runs the
+  // post-save steps. There's no markdown to render back.
+  if (column.type === "html") {
+    await updateHtmlBlock({ userId, blockId: columnId, html: text });
+    return "";
+  }
   const updated = await updateColumnText(columnId, text);
   return updated?.html ?? "";
 }
@@ -1082,13 +1105,16 @@ export async function revokeShareLinkAction(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Screenshots — a public per-URL cache; safe to read for any URL.
+// Screenshots — a public per-URL cache; safe to read for any URL. An html
+// block's picture is keyed to the block instead and only returned to a viewer
+// who can read it (see readablePreviewKeys).
 // Returned as entries (a Map isn't needed on the wire); callers rebuild a Map.
 // ---------------------------------------------------------------------------
 export async function getScreenshotsForUrlsAction(
   urls: string[],
+  shareToken?: string | null,
 ): Promise<[string, ColumnScreenshot][]> {
-  const map = await getScreenshotsForUrls(urls);
+  const map = await getScreenshotsForUrls(await readablePreviewKeys(urls, shareToken));
   return [...map.entries()];
 }
 

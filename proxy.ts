@@ -53,5 +53,12 @@ export function proxy(request: NextRequest) {
 export const config = {
   // Everything else — public profiles (/[handle]), public channels, and the
   // /auth/* pages — stays open.
-  matcher: ["/", "/invites/:path*", "/settings/:path*", "/api/v1/:path*", "/api/screenshot"],
+  matcher: [
+    "/",
+    "/invites/:path*",
+    "/saved",
+    "/settings/:path*",
+    "/api/v1/:path*",
+    "/api/screenshot",
+  ],
 };

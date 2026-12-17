@@ -4,6 +4,35 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.0] - 2026-12-17
+
+### Added
+
+- HTML blocks. A block can hold an HTML page you write, served in a sandboxed
+  frame with an opaque origin and a CSP, so its scripts can't reach a viewer's
+  session. Private blocks load through signed URLs. Tailwind v4 classes are
+  compiled on the server when a block is saved. Pages are written in an
+  in-app editor with a live preview (not on phones), or through the REST API
+  and MCP. `HTML_BLOCK_ALLOWED_ORIGINS` sets which CDNs their scripts, styles,
+  fonts and `fetch()` may reach, and `HTML_BLOCK_ORIGIN` optionally serves
+  them from a separate origin.
+- Save for later. Any block can be bookmarked from its modal, and the Saved
+  page lists them with search, a type filter and sorting.
+- Blocks copied from one channel's canvas paste into another channel's canvas
+  as new blocks.
+- Explore can hide your own posts, and profiles have a Timeline tab with the
+  same feed for that user.
+
+### Changed
+
+- The API has no rate limit unless `API_RATE_LIMIT` is set to a positive
+  number. It used to default to 100 requests a minute.
+
+### Fixed
+
+- MCP block creation counts against the block quota the same way the app and
+  REST API do.
+
 ## [1.16.2] - 2026-12-16
 
 ### Fixed

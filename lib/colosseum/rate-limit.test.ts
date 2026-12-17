@@ -39,6 +39,13 @@ test("keys are independent", () => {
   expect(checkRateLimit("user-d", now).ok).toBe(true);
 });
 
+test("unset limit means no limiting", () => {
+  delete process.env.API_RATE_LIMIT;
+  const now = 30_000;
+  for (let i = 0; i < 500; i++) expect(checkRateLimit("user-f", now).ok).toBe(true);
+  process.env.API_RATE_LIMIT = "3";
+});
+
 test("limit of 0 disables limiting", () => {
   process.env.API_RATE_LIMIT = "0";
   const now = 20_000;

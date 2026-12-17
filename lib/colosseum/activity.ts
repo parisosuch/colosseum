@@ -3,6 +3,7 @@ import "server-only";
 import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { db } from "@/lib/db";
 import { channel, channelMember, column, owner } from "@/lib/db/schema";
 
@@ -139,6 +140,36 @@ function cursorFilter(
   return sql`(${col} < ${cursor.at}::timestamptz or (${col} = ${cursor.at}::timestamptz and ${idCol} < ${cursor.id}))`;
 }
 
+// Narrows the feed to or away from one person. Applied inside each query rather
+// than to the merged page, so a page is still ACTIVITY_PAGE items long and the
+// cursor still points at the last one shown.
+export type FeedFilter = {
+  // Leave out everything this person did: the blocks they added, the channels
+  // created under their own name, and their join. Explore's "Hide my posts".
+  exclude?: { userId: string; ownerId: string | null };
+  // Only the blocks this user added: a profile's Timeline. Channels and joins
+  // drop out. Visibility is unchanged, so a private channel's blocks still show
+  // only to its owner and members.
+  author?: string;
+};
+
+// Which feed a page belongs to, in the plain-data form a client component can
+// hand back to the load-more action. Explore's "Hide my posts" names no user:
+// the person to hide is whoever is signed in, read from the session each time.
+export type FeedScope =
+  | { kind: "explore"; hideMine: boolean }
+  | { kind: "timeline"; userId: string };
+
+// The query filter for a scope as seen by `viewer`. Hiding your own posts while
+// signed out hides nothing, since there is no one to hide.
+export function feedFilter(scope: FeedScope, viewer: ViewerScope): FeedFilter {
+  if (scope.kind === "timeline") return { author: scope.userId };
+  if (scope.hideMine && viewer.userId) {
+    return { exclude: { userId: viewer.userId, ownerId: viewer.ownerId } };
+  }
+  return {};
+}
+
 // Recent public blocks, channels, and new members, merged newest-first. Capped
 // queries (indexed on created_at), then merge + slice in memory. `before` is a
 // cursor — the `at` of the last item seen — so each source returns only older
@@ -147,8 +178,12 @@ export async function getActivityFeed(
   viewer: ViewerScope,
   limit = ACTIVITY_PAGE,
   before?: string,
+  filter: FeedFilter = {},
 ): Promise<ActivityItem[]> {
   const ownerIds = viewerOwnerIds(viewer);
+  const { exclude, author } = filter;
+  // A timeline is blocks only, so the other two sources aren't queried at all.
+  const blocksOnly = author !== undefined;
   // The block's creator is a person and the channel's owner is an owner row, so
   // the two handles come from the same table joined on different keys.
   const creator = alias(owner, "creator_owner");
@@ -179,47 +214,60 @@ export async function getActivityFeed(
               ? sql`exists (select 1 from ${channelMember} where ${channelMember.channel_id} = ${channel.id} and ${channelMember.user_id} = ${viewer.userId})`
               : undefined,
           ),
+          author !== undefined ? eq(column.created_by, author) : undefined,
+          exclude ? ne(column.created_by, exclude.userId) : undefined,
           cursorFilter(column.created_at, column.id, "block", before),
         ),
       )
       .orderBy(desc(column.created_at))
       .limit(limit),
-    db
-      .select({
-        at: preciseAt(channel.created_at),
-        id: channel.id,
-        handle: owner.handle,
-        avatar: owner.avatar_url,
-        channelId: channel.id,
-        channelTitle: channel.title,
-        channelDescription: channel.description,
-      })
-      .from(channel)
-      .innerJoin(owner, eq(owner.id, channel.owned_by))
-      .where(
-        and(
-          ne(channel.access, "private"),
-          cursorFilter(channel.created_at, channel.id, "channel", before),
-        ),
-      )
-      .orderBy(desc(channel.created_at))
-      .limit(limit),
+    blocksOnly
+      ? []
+      : db
+          .select({
+            at: preciseAt(channel.created_at),
+            id: channel.id,
+            handle: owner.handle,
+            avatar: owner.avatar_url,
+            channelId: channel.id,
+            channelTitle: channel.title,
+            channelDescription: channel.description,
+          })
+          .from(channel)
+          .innerJoin(owner, eq(owner.id, channel.owned_by))
+          .where(
+            and(
+              ne(channel.access, "private"),
+              exclude?.ownerId ? ne(channel.owned_by, exclude.ownerId) : undefined,
+              cursorFilter(channel.created_at, channel.id, "channel", before),
+            ),
+          )
+          .orderBy(desc(channel.created_at))
+          .limit(limit),
     // A member "joins" the network when they get a handle (onboard). Filtered to
     // people — a new group is not a new member of the network.
-    db
-      .select({
-        at: preciseAt(owner.created_at),
-        id: owner.id,
-        handle: owner.handle,
-        avatar: owner.avatar_url,
-      })
-      .from(owner)
-      .where(and(eq(owner.kind, "user"), cursorFilter(owner.created_at, owner.id, "user", before)))
-      .orderBy(desc(owner.created_at))
-      .limit(limit),
+    blocksOnly
+      ? []
+      : db
+          .select({
+            at: preciseAt(owner.created_at),
+            id: owner.id,
+            handle: owner.handle,
+            avatar: owner.avatar_url,
+          })
+          .from(owner)
+          .where(
+            and(
+              eq(owner.kind, "user"),
+              exclude?.ownerId ? ne(owner.id, exclude.ownerId) : undefined,
+              cursorFilter(owner.created_at, owner.id, "user", before),
+            ),
+          )
+          .orderBy(desc(owner.created_at))
+          .limit(limit),
   ]);
 
-  const urls = blocks.filter((b) => b.col.type === "url" && b.col.url).map((b) => b.col.url!);
+  const urls = previewKeys(blocks.map((b) => b.col));
   const [blockColumns, shots] = await Promise.all([
     // Enrich channel-columns with their linked channel (title/handle/count) so
     // the feed can render and link them like the channel grid does.
@@ -247,7 +295,7 @@ export async function getActivityFeed(
       channelHandle,
       label: blockLabel(col),
       column: blockColumns[i],
-      screenshot: col.type === "url" && col.url ? shots.get(col.url) : undefined,
+      screenshot: shots.get(previewKey(col) ?? ""),
     })),
     ...channels.map((c) => ({
       kind: "channel" as const,
@@ -338,14 +386,15 @@ const MAX_RUN_PAGES = 20;
 export async function getActivityPage(
   viewer: ViewerScope,
   before?: string,
+  filter: FeedFilter = {},
 ): Promise<{ items: ActivityItem[]; nextCursor: string | null; hasMore: boolean }> {
-  const items = await getActivityFeed(viewer, ACTIVITY_PAGE, before);
+  const items = await getActivityFeed(viewer, ACTIVITY_PAGE, before, filter);
   let hasMore = items.length === ACTIVITY_PAGE;
 
   for (let pages = 0; hasMore && pages < MAX_RUN_PAGES; pages++) {
     const last = items[items.length - 1];
     if (!groupable(last)) break;
-    const more = await getActivityFeed(viewer, ACTIVITY_PAGE, last.cursor);
+    const more = await getActivityFeed(viewer, ACTIVITY_PAGE, last.cursor, filter);
     const end = more.findIndex((i) => !joinsRun(last, i));
     const taken = end === -1 ? more : more.slice(0, end);
     items.push(...taken);

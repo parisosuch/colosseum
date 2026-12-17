@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { UserX } from "lucide-react";
+import { History, UserX } from "lucide-react";
 
 import PageHeader from "@/components/page-header";
 import CreateChannelButton from "@/components/create-channel-button";
@@ -10,18 +10,28 @@ import { buildChannelCards } from "@/components/channel-card";
 import { CHANNELS_PAGE } from "@/components/channel-filter";
 import { ChannelsView } from "@/components/channels-view";
 import { getProfileChannels, viewerScope, viewerRoleFor } from "@/lib/colosseum/channel";
+import type { ViewerScope } from "@/lib/colosseum/viewer";
 import { getChannelColumnCounts } from "@/lib/colosseum/column";
 import { getGroup, listGroupMembers, roleCanManage } from "@/lib/colosseum/group";
 import { getOwnerByHandle } from "@/lib/colosseum/owner";
 import { getSessionUser } from "@/lib/auth";
 import { UserProfilePicture } from "@/components/user-profile-picture";
+import { ActivityFeed } from "@/components/explore-view";
+import { ProfileTabs, type ProfileTab } from "@/components/profile-tabs";
+import { feedFilter, getActivityPage, type FeedScope } from "@/lib/colosseum/activity";
 
 // One route for both kinds of owner, because they share one handle namespace:
 // /{handle} resolves to an `owner` row and renders a person or a group from it.
 // The channel grid below is identical either way — the same visibility rules
 // produced it — so only the header block differs.
-export default async function OwnerPage({ params }: { params: Promise<{ handle: string }> }) {
-  const { handle } = await params;
+export default async function OwnerPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ handle: string }>;
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
+  const [{ handle }, { tab: tabParam }] = await Promise.all([params, searchParams]);
 
   // Keyed by the route's handle, not by the viewer, so the session lookup and
   // the owner lookup don't depend on each other.
@@ -51,38 +61,18 @@ export default async function OwnerPage({ params }: { params: Promise<{ handle: 
   const role = viewerRoleFor(viewer, owner.id);
   const match = isGroup ? roleCanManage(role) : owner.id === viewer.ownerId;
 
-  // Owned channels (as this viewer may see them) followed by the ones you've
-  // been invited to. Metadata only — a row per channel, which is what the
-  // search box, the filters, the sorts and the list view all read.
-  const entries = await getProfileChannels(owner.id, handle, viewer);
+  // A person's profile has two tabs; a group's has only its channels, since a
+  // group adds nothing itself (its members do). An unknown `?tab=` falls back to
+  // channels rather than a not-found.
+  const authorId = isGroup ? undefined : owner.user_id;
+  const tab: ProfileTab = authorId && tabParam === "timeline" ? "timeline" : "channels";
 
-  // Column counts for every channel: one grouped count(*), shared by the grid
-  // cards and the list rows so the two views don't re-query, and needed in full
-  // because "Column count" is one of the sorts.
-  const countById = await getChannelColumnCounts(entries.map((e) => e.channel.id));
-
-  // Only the first page gets cards. Previews are five blocks per channel plus a
-  // batched screenshot lookup across every url block in them, so building them
-  // for a whole collection is what makes a well-used profile slow to paint. The
-  // client asks loadChannelCards for the rest as the reader scrolls.
-  const gridCards = await buildChannelCards(
-    entries.slice(0, CHANNELS_PAGE),
-    viewer,
-    countById,
-    true,
-  );
-
-  const channelRows = entries.map(({ channel: c, handle: ownerHandle, memberOf }) => ({
-    id: c.id,
-    title: c.title,
-    description: c.description,
-    access: c.access,
-    private: c.private,
-    created_at: c.created_at,
-    count: countById.get(c.id) ?? 0,
-    handle: ownerHandle,
-    memberOf,
-  }));
+  // Each tab loads only what it shows: the channel grid's previews and the
+  // timeline's first page are both too heavy to build for a tab nobody opened.
+  const [channels, timeline] = await Promise.all([
+    tab === "channels" ? loadChannels(owner.id, handle, viewer) : null,
+    tab === "timeline" && authorId ? loadTimeline(authorId, viewer) : null,
+  ]);
 
   // A group's roster is public the way a profile is — you can see who is in a
   // group without being in it. Only its managers get the editing dialog.
@@ -149,7 +139,28 @@ export default async function OwnerPage({ params }: { params: Promise<{ handle: 
         </div>
       </div>
 
-      {entries.length === 0 ? (
+      {authorId ? <ProfileTabs handle={handle} current={tab} /> : null}
+
+      {timeline ? (
+        <ActivityFeed
+          activity={timeline.items}
+          cursor={timeline.nextCursor}
+          hasMore={timeline.hasMore}
+          viewerId={viewer.userId}
+          scope={timeline.scope}
+          empty={
+            <EmptyState
+              icon={History}
+              title={match ? "You haven\u2019t added anything yet" : "Nothing here yet"}
+              description={
+                match
+                  ? "Blocks you add to public and open channels show up here, newest first."
+                  : `Blocks @${handle} adds show up here, newest first.`
+              }
+            />
+          }
+        />
+      ) : channels?.entries.length === 0 ? (
         <div className="w-full flex items-center justify-center">
           <div className="w-1/2 flex flex-col space-y-4 items-center">
             <h1 className="text-display">
@@ -160,14 +171,62 @@ export default async function OwnerPage({ params }: { params: Promise<{ handle: 
             {match ? <CreateChannelButton /> : null}
           </div>
         </div>
-      ) : (
+      ) : channels ? (
         <ChannelsView
           isOwner={match}
           handle={handle}
-          gridCards={gridCards}
-          channels={channelRows}
+          gridCards={channels.gridCards}
+          channels={channels.rows}
         />
-      )}
+      ) : null}
     </div>
   );
+}
+
+// The Channels tab: owned channels (as this viewer may see them) followed by the
+// ones they've been invited to, with grid cards for the first page.
+async function loadChannels(ownerId: string, handle: string, viewer: ViewerScope) {
+  // Owned channels (as this viewer may see them) followed by the ones you've
+  // been invited to. Metadata only — a row per channel, which is what the
+  // search box, the filters, the sorts and the list view all read.
+  const entries = await getProfileChannels(ownerId, handle, viewer);
+
+  // Column counts for every channel: one grouped count(*), shared by the grid
+  // cards and the list rows so the two views don't re-query, and needed in full
+  // because "Column count" is one of the sorts.
+  const countById = await getChannelColumnCounts(entries.map((e) => e.channel.id));
+
+  // Only the first page gets cards. Previews are five blocks per channel plus a
+  // batched screenshot lookup across every url block in them, so building them
+  // for a whole collection is what makes a well-used profile slow to paint. The
+  // client asks loadChannelCards for the rest as the reader scrolls.
+  const gridCards = await buildChannelCards(
+    entries.slice(0, CHANNELS_PAGE),
+    viewer,
+    countById,
+    true,
+  );
+
+  const channelRows = entries.map(({ channel: c, handle: ownerHandle, memberOf }) => ({
+    id: c.id,
+    title: c.title,
+    description: c.description,
+    access: c.access,
+    private: c.private,
+    created_at: c.created_at,
+    count: countById.get(c.id) ?? 0,
+    handle: ownerHandle,
+    memberOf,
+  }));
+
+  return { entries, gridCards, rows: channelRows };
+}
+
+// The Timeline tab: the blocks this person added, through the same query and
+// visibility rules as Explore, so a private channel's blocks reach only the
+// people who could already see them there.
+async function loadTimeline(userId: string, viewer: ViewerScope) {
+  const scope: FeedScope = { kind: "timeline", userId };
+  const page = await getActivityPage(viewer, undefined, feedFilter(scope, viewer));
+  return { ...page, scope };
 }

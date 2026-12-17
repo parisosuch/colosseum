@@ -379,6 +379,8 @@ export const column = pgTable(
         "spotify",
         "github",
         "instagram",
+        // Markup, CSS and JS in `text`, served sandboxed by /api/html/<id>.
+        "html",
       ],
     }).notNull(),
     title: text("title"),
@@ -447,6 +449,49 @@ export const column = pgTable(
     index("column_url_trgm_idx").using("gin", sql`${t.url} gin_trgm_ops`),
   ],
 );
+
+// A block a user saved to look at later. Private to that user: nothing reads
+// another user's rows. Both sides cascade, so deleting the user or the block
+// removes the save. Reads still check the block's channel at query time, since
+// a save outlives the access it was made under (a channel going private, a
+// member being removed) and nothing deletes it when that changes.
+export const savedBlock = pgTable(
+  "saved_block",
+  {
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    column_id: bigint("column_id", { mode: "number" })
+      .notNull()
+      .references(() => column.id, { onDelete: "cascade" }),
+    created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // One save per user per block, which is what makes saving idempotent.
+    primaryKey({ columns: [t.user_id, t.column_id] }),
+    // The Saved page: one user's saves, newest first.
+    index("saved_block_user_id_created_at_idx").on(t.user_id, t.created_at.desc()),
+    // The column cascade looks saves up by block.
+    index("saved_block_column_id_idx").on(t.column_id),
+  ],
+);
+
+// The Tailwind CSS compiled from an HTML block's source, inlined when
+// /api/html/<id> serves it (lib/colosseum/html-tailwind.ts). A side table
+// rather than a column on `column`, so board and search reads that select
+// whole column rows never carry it. `source_hash` is what the row was built
+// from; when it no longer matches the block's source, serving rebuilds it.
+// `css` is null when the source uses no Tailwind or the compile failed, and
+// `error` holds the failure.
+export const htmlBlockCss = pgTable("html_block_css", {
+  column_id: bigint("column_id", { mode: "number" })
+    .primaryKey()
+    .references(() => column.id, { onDelete: "cascade" }),
+  source_hash: text("source_hash").notNull(),
+  css: text("css"),
+  error: text("error"),
+  compiled_at: timestamp("compiled_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // A comment thread pinned to a channel's canvas. It sits on an element of the
 // canvas doc (`element_id`, plus an offset from the element's x/y) or on a bare

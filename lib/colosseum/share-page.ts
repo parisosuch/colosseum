@@ -1,5 +1,6 @@
 import { cache } from "react";
 
+import { previewKeys } from "@/lib/block-preview";
 import { type ChannelQuery, parseChannelQuery } from "@/lib/canvas/channel-query";
 import { PAGE_SIZE } from "@/lib/pagination";
 import { type Column, getChannelColumnCount, getChannelColumns } from "./column";
@@ -30,7 +31,7 @@ export async function shareChannelCardImage(share: ResolvedShare): Promise<strin
   const recent = await getChannelColumns(share.channel.id, { limit: CARD_IMAGE_SCAN }, SIGNED_OUT);
   const own = recent.find((c) => c.type === "image" && c.image);
   if (own) return shareColumn(own, share.token).image ?? null;
-  const urls = recent.filter((c) => c.type === "url" && c.url).map((c) => c.url!);
+  const urls = previewKeys(recent);
   const shots = await getScreenshotsForUrls(urls);
   return urls.map((u) => shots.get(u)?.image_url).find(Boolean) ?? null;
 }

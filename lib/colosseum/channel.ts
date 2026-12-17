@@ -68,7 +68,7 @@ function isMemberSql(user_id: string | null) {
 // The middle branch is where a group's private channels come from: a member's
 // owner ids include every group they are in, so nothing group-specific is
 // needed here or in any of the five queries that call this.
-function isVisibleSql(viewer: ViewerScope) {
+export function isVisibleSql(viewer: ViewerScope) {
   const ownerIds = viewerOwnerIds(viewer);
   return or(
     ne(channel.access, "private"),

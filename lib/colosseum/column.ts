@@ -26,6 +26,8 @@ import { createMedia, deleteMediaByUrl, getMedia, mediaIdFromUrl } from "./blob"
 import { deleteTweetIfUnreferenced } from "./tweet";
 import { SIGNED_OUT, viewerOwnerIds, type ViewerScope } from "./viewer";
 import { tweetIdFromUrl } from "@/lib/utils";
+import { htmlPreviewKey } from "@/lib/block-preview";
+import { HTML_BLOCK_MAX_BYTES, htmlSourceTooLarge } from "@/lib/html-block";
 
 export type Column = {
   id: number;
@@ -42,7 +44,8 @@ export type Column = {
     | "youtube_channel"
     | "spotify"
     | "github"
-    | "instagram";
+    | "instagram"
+    | "html";
   title?: string;
   description?: string;
   url?: string;
@@ -83,6 +86,13 @@ export type ColumnRender = {
   // is known never to be rendered — the channel export and the REST/MCP reads,
   // which hand back the markdown source — since the render is pure CPU there
   // and doubles a text block's payload on the way out.
+  //
+  // The same switch decides whether an `html` block carries its source in
+  // `text`. A viewer never needs it: cards draw the captured screenshot and
+  // every live view loads the source from /api/html/<id> in a sandboxed frame.
+  // So the default leaves it out, which keeps up to 1 MB per block out of
+  // board and list payloads, and the source-returning reads (`html: false`)
+  // keep it.
   html?: boolean;
 };
 
@@ -98,7 +108,7 @@ export function toColumn(row: ColumnRow, render: ColumnRender = {}): Column {
     title: row.title ?? undefined,
     description: row.description ?? undefined,
     url: row.url ?? undefined,
-    text: row.text ?? undefined,
+    text: row.type === "html" && render.html !== false ? undefined : (row.text ?? undefined),
     html:
       render.html !== false && row.type === "text" && row.text
         ? renderMarkdown(row.text)
@@ -226,8 +236,14 @@ export const COLUMN_FILTER_TYPES: Record<Exclude<ColumnFilter, "all">, Column["t
 // neighbour lookup so a filtered board, its result count and its arrows can
 // never disagree about which blocks are in play.
 export function columnFilters(channel_id: number, query: ColumnQuery): SQL[] {
+  return [eq(column.channel_id, channel_id), ...columnMatchFilters(query)];
+}
+
+// The type filter and the search term on their own, for block lists that span
+// channels (the Saved page) and need the board's matching rules exactly.
+export function columnMatchFilters(query: Pick<ColumnQuery, "search" | "type">): SQL[] {
   const { search, type = "all" } = query;
-  const filters: SQL[] = [eq(column.channel_id, channel_id)];
+  const filters: SQL[] = [];
 
   if (type !== "all") {
     filters.push(inArray(column.type, COLUMN_FILTER_TYPES[type]));
@@ -837,6 +853,55 @@ export async function uploadVideoColumn(input: {
   return toColumn(row);
 }
 
+export class HtmlBlockTooLargeError extends Error {
+  constructor() {
+    super(`HTML blocks can be at most ${HTML_BLOCK_MAX_BYTES / (1024 * 1024)} MB.`);
+    this.name = "HtmlBlockTooLargeError";
+  }
+}
+
+// An HTML block keeps its source in `text`, like a text block keeps markdown.
+// It is only ever rendered by /api/html/<id> under the sandbox CSP, never
+// inline in the app.
+export async function uploadHtmlColumn(input: {
+  created_by: string;
+  channel_id: number;
+  html: string;
+  title?: string;
+}): Promise<Column> {
+  if (htmlSourceTooLarge(input.html)) throw new HtmlBlockTooLargeError();
+  const row = await insertColumn({
+    type: "html",
+    text: input.html,
+    title: input.title || null,
+    channel_id: input.channel_id,
+    created_by: input.created_by,
+  });
+  return toColumn(row);
+}
+
+// Recapture an html block's card picture, in the background, after a write
+// that bypasses the save path in html-block.ts (a copy, a raw text edit). The
+// save path captures on its own. Imported lazily so puppeteer stays out of
+// this module's graph.
+function htmlSourceSaved(row: Pick<ColumnRow, "id" | "type" | "created_by">): void {
+  if (row.type !== "html") return;
+  void import("./screenshot").then((m) => m.triggerHtmlBlockCapture(row.id, row.created_by));
+}
+
+// The size cap for HTML sources, applied by every write that can change a
+// block's `text` without knowing its type. Only a source over the cap costs a
+// lookup.
+async function assertTextFits(column_id: number, text: string | undefined): Promise<void> {
+  if (text === undefined || !htmlSourceTooLarge(text)) return;
+  const [row] = await db
+    .select({ type: column.type })
+    .from(column)
+    .where(eq(column.id, column_id))
+    .limit(1);
+  if (row?.type === "html") throw new HtmlBlockTooLargeError();
+}
+
 // Add a channel as a column inside another channel (Are.na-style). The column
 // carries no content of its own — it links to `linked_channel_id`. Auth (owning
 // the host, the linked channel being public) is enforced by the action.
@@ -914,19 +979,32 @@ export async function copyColumn(input: {
   image: string | null;
 }): Promise<Column> {
   const { source } = input;
+  // A viewer-side read leaves an html block's source out (see ColumnRender), so
+  // the copy takes it from the row rather than trusting `source.text`.
+  const text = source.type === "html" ? await columnText(source.id) : source.text;
   const row = await insertColumn({
     type: source.type,
     title: source.title,
     description: source.description,
     url: source.url,
-    text: source.text,
+    text,
     image: input.image,
     linked_channel_id: source.linked_channel_id,
     tags: source.tags,
     channel_id: input.channel_id,
     created_by: input.created_by,
   });
+  htmlSourceSaved(row);
   return toColumn(row);
+}
+
+async function columnText(column_id: number): Promise<string | null> {
+  const [row] = await db
+    .select({ text: column.text })
+    .from(column)
+    .where(eq(column.id, column_id))
+    .limit(1);
+  return row?.text ?? null;
 }
 
 // Copy a block into another channel, minting the copy its own media reference
@@ -985,6 +1063,7 @@ export async function updateColumn(
   column_id: number,
   fields: Partial<Pick<Column, "title" | "description" | "text" | "url" | "image">>,
 ): Promise<Column> {
+  await assertTextFits(column_id, fields.text);
   const [row] = await db.update(column).set(fields).where(eq(column.id, column_id)).returning();
   if (!row) {
     throw new Error("Block not found.");
@@ -1012,6 +1091,10 @@ export async function deleteColumn(column_id: number): Promise<void> {
   if (row.type === "url" && row.url) {
     await deleteScreenshotIfUnreferenced(row.url);
   }
+  // An html block's picture belongs to that block alone.
+  if (row.type === "html") {
+    await deleteScreenshotRow(htmlPreviewKey(column_id));
+  }
   // Same story for a tweet block's shared snapshot + self-hosted media.
   if (row.type === "tweet" && row.url) {
     const id = tweetIdFromUrl(row.url);
@@ -1030,9 +1113,13 @@ export async function deleteScreenshotIfUnreferenced(url: string): Promise<void>
     .where(eq(column.url, url))
     .limit(1);
   if (stillReferenced) return;
+  await deleteScreenshotRow(url);
+}
+
+async function deleteScreenshotRow(key: string): Promise<void> {
   const [dropped] = await db
     .delete(screenshot)
-    .where(eq(screenshot.url, url))
+    .where(eq(screenshot.url, key))
     .returning({ image_url: screenshot.image_url });
   if (dropped?.image_url) {
     await deleteMediaByUrl(dropped.image_url);
@@ -1072,6 +1159,8 @@ export async function getChannelColumnCounts(channelIds: number[]): Promise<Map<
 // the freshly rendered `html` back with it (the grid card shows that, not the
 // source). Null when the block no longer exists.
 export async function updateColumnText(column_id: number, text: string): Promise<Column | null> {
+  await assertTextFits(column_id, text);
   const [row] = await db.update(column).set({ text }).where(eq(column.id, column_id)).returning();
+  if (row) htmlSourceSaved(row);
   return row ? toColumn(row) : null;
 }

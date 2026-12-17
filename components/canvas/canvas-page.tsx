@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Shapes } from "lucide-react";
@@ -10,6 +10,7 @@ import { AddBlockBody, useAddBlockFlow, type PickableChannel } from "@/component
 import BlockModal from "@/components/block-modal";
 import CommandPalette from "@/components/command-palette";
 import { useShare } from "@/components/share-context";
+import { useMediaQuery, VIEW_ONLY_QUERY } from "@/components/use-media-query";
 import { GradientSpin } from "@/components/gradient-spin";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { previewKey } from "@/lib/block-preview";
 import { centerOn, viewCenter, type Point } from "@/lib/canvas/camera";
 import { placeBlock } from "@/lib/canvas/elements";
 import { setPopStateInterceptor } from "@/lib/canvas/popstate-gate";
@@ -53,22 +55,6 @@ import { useCanvas } from "./use-canvas";
 import { useCanvasScreenshots } from "./use-canvas-screenshots";
 import { useCanvasThreads } from "./use-canvas-threads";
 import { usePasteIngest } from "./use-paste-ingest";
-
-// The canvas is view-only on phones and on touch-first devices, per the issue:
-// pan, pinch and tap to open, with no toolbar and no blocks panel.
-const VIEW_ONLY_QUERY = "(max-width: 639.98px), (pointer: coarse)";
-
-function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const mq = window.matchMedia(query);
-      mq.addEventListener("change", onChange);
-      return () => mq.removeEventListener("change", onChange);
-    },
-    () => window.matchMedia(query).matches,
-    () => false,
-  );
-}
 
 // How much of the window the floating chrome covers, so fit and "the middle of
 // the view" mean the part of the board that's actually open. Top: 16px margin
@@ -708,7 +694,7 @@ export default function CanvasPage({
         viewerId={viewerId}
         setColumns={setModalColumns}
         channels={channels}
-        screenshot={openColumn?.url ? screenshots.get(openColumn.url) : undefined}
+        screenshot={openColumn ? screenshots.get(previewKey(openColumn) ?? "") : undefined}
         onPrev={() => {}}
         onNext={() => {}}
         hasPrev={false}

@@ -1,5 +1,7 @@
 // Pastes and drops from outside the canvas: files and links become blocks
-// placed on the board, other text becomes a text element.
+// placed on the board, other text becomes a text element. Also the paste of
+// another channel's canvas elements, whose blocks the server copies into this
+// channel first.
 //
 // A block is two writes. The server creates it in the channel, then this
 // client places its element in the doc. While the first runs, a placeholder
@@ -12,6 +14,7 @@
 // imports no server actions and its lifecycle can be tested on its own.
 
 import type { Point, Rect } from "@/lib/canvas/camera";
+import { foreignBlockIds, pasteClipboard, type CanvasClipboard } from "@/lib/canvas/clipboard";
 import { newText } from "@/lib/canvas/create";
 import { createElement, placeBlock } from "@/lib/canvas/elements";
 import {
@@ -31,6 +34,11 @@ export type IngestDeps = {
   // The original of a copied image, fetched by the server.
   createFromImageUrl(url: string): Promise<Column>;
   createUrl(url: string): Promise<Column>;
+  // Copies of other channels' blocks, the ones the person can read, each with
+  // the column id it was copied from. `error` says why the copy stopped short.
+  copyBlocks(
+    columnIds: number[],
+  ): Promise<{ copies: { from: number; column: Column }[]; error: string | null }>;
   // The new block, before its element exists, so the board can draw it the
   // moment it's placed instead of loading it.
   addColumns(columns: Column[]): void;
@@ -138,6 +146,57 @@ export async function ingestContent(
       );
     }
   }
+}
+
+// Paste a canvas payload from another channel at `at`. The server copies the
+// blocks in it that the person can read into this channel, and the payload is
+// then pasted whole, each block pointing at its copy and keeping its place
+// among the other elements. Blocks without a copy are left out, as in any
+// paste. Resolves with the ids of the top pasted elements.
+export async function pasteFromChannel(
+  store: CanvasStore,
+  clip: CanvasClipboard,
+  at: Point,
+): Promise<string[]> {
+  const ingest = deps.get(store);
+  if (!ingest || !store.canEdit) return [];
+  const selectionBefore = store.selection;
+  const copies = new Map<number, number>();
+  const ids = foreignBlockIds(clip, store.channelId);
+  if (ids.length > 0) {
+    const uploads = pendingUploads(store);
+    const holder = uploads.add(mediaRect(rowSlots(at, 1)[0]!), "Copying blocks");
+    try {
+      const result = await ingest.copyBlocks(ids);
+      if (result.copies.length > 0) ingest.addColumns(result.copies.map((c) => c.column));
+      for (const c of result.copies) copies.set(c.from, c.column.id);
+      if (result.error) ingest.error(result.error);
+    } catch (e) {
+      console.error(e);
+      ingest.error(await ingest.failureMessage(e));
+    } finally {
+      uploads.remove(holder);
+    }
+  }
+  // Write access can go while the copy runs; the copies then wait in the
+  // Blocks panel.
+  if (!store.canEdit) return [];
+  store.undo.stopCapturing();
+  const pasted = pasteClipboard(
+    store.doc,
+    clip,
+    {
+      channelId: store.channelId,
+      createdBy: store.userId,
+      placed: store.docState.placed,
+      at,
+      known: store.docState,
+      copies,
+    },
+    store.origin,
+  );
+  if (pasted.length > 0 && store.selection === selectionBefore) store.setSelection(pasted);
+  return pasted;
 }
 
 type Job = { label: string; run: () => Promise<Column> };

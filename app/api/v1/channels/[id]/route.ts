@@ -7,6 +7,7 @@ import {
   authorizeChannelRead,
   json,
   parseAccess,
+  withChannelUrl,
 } from "@/lib/colosseum/api-auth";
 import { deleteChannel, getChannel, updateChannel } from "@/lib/colosseum/channel";
 import { logError, logInfo } from "@/lib/log";
@@ -32,7 +33,7 @@ export async function GET(req: Request, { params }: Ctx) {
   const denied = await authorizeChannelRead(channel, auth.userId);
   if (denied) return denied;
 
-  return json({ channel });
+  return json({ channel: await withChannelUrl(channel!) });
 }
 
 // PATCH /api/v1/channels/:id — owner-only. Partial: unspecified fields keep
@@ -68,7 +69,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       access,
     });
     logInfo("channels.id.PATCH", `updated channel ${channelId} for user ${auth.userId}`);
-    return json({ channel: updated });
+    return json({ channel: await withChannelUrl(updated) });
   } catch (e) {
     logError("channels.id.PATCH", `failed to update channel ${channelId}`, e);
     return apiError("Failed to update channel.", 500);

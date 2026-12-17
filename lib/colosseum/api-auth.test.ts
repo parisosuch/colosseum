@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { NextResponse } from "next/server";
 
-import { seed, USERS } from "@/scripts/seed";
+import { GROUPS, seed, USERS } from "@/scripts/seed";
 import {
   addGroupMemberFor,
   addMemberFor,
@@ -30,11 +30,13 @@ import {
   revokeInviteCodeFor,
   setGroupRoleFor,
   transferChannelFor,
+  withChannelUrl,
+  withChannelUrls,
 } from "./api-auth";
 import { createMedia, getMedia, mediaIdFromUrl, putBlob } from "./blob";
 import { getMyInviteCodes } from "./invite";
 import { redactSettings, setUserBanned } from "./admin";
-import { createChannel } from "./channel";
+import { createChannel, getChannel } from "./channel";
 import {
   Column,
   getChannelColumns,
@@ -506,6 +508,57 @@ test("API block payloads carry the markdown source, not the rendered HTML", asyn
   const [listed] = await attachPreviews([block]);
   expect(listed.text).toBe("# hi");
   expect("html" in listed).toBe(false);
+});
+
+test("API blocks and channels link to their pages under the channel owner's handle", async () => {
+  const base = (process.env.BETTER_AUTH_URL?.trim() || "http://localhost:3000").replace(/\/+$/, "");
+  // A group's channel, with a block bob added: the link is the group's, not
+  // the creator's.
+  const ch = await createChannel({ title: "Links", access: "public", owned_by: GROUPS.studio.id });
+  const block = await uploadTextColumn({ created_by: USERS.bob.id, channel_id: ch.id, text: "x" });
+  const own = await createChannel({
+    title: "Mine",
+    access: "public",
+    owned_by: USERS.alice.ownerId,
+  });
+  const other = await uploadTextColumn({
+    created_by: USERS.alice.id,
+    channel_id: own.id,
+    text: "y",
+  });
+
+  const single = await attachPreview(block);
+  expect(single.page_url).toBe(`${base}/${GROUPS.studio.handle}/${ch.id}/${block.id}`);
+  expect(single.full_page_url).toBeNull();
+
+  // An html block also gets the full-page view.
+  const html = await attachPreview({ ...block, type: "html" });
+  expect(html.full_page_url).toBe(`${base}/${GROUPS.studio.handle}/${ch.id}/${block.id}/full`);
+
+  // A list across channels resolves each block's own owner.
+  const listed = await attachPreviews([block, other]);
+  expect(listed.map((b) => b.page_url)).toEqual([
+    `${base}/${GROUPS.studio.handle}/${ch.id}/${block.id}`,
+    `${base}/${USERS.alice.handle}/${own.id}/${other.id}`,
+  ]);
+
+  // A url block keeps `url` as the page it points at.
+  const link = await uploadURLColumn({
+    created_by: USERS.alice.id,
+    channel_id: own.id,
+    text: "https://example.com/",
+  });
+  const linked = await attachPreview(link);
+  expect(linked.url).toBe("https://example.com/");
+  expect(linked.page_url).toBe(`${base}/${USERS.alice.handle}/${own.id}/${link.id}`);
+
+  const channel = await withChannelUrl((await getChannel(ch.id))!);
+  expect(channel.page_url).toBe(`${base}/${GROUPS.studio.handle}/${ch.id}`);
+  const channels = await withChannelUrls([own, { ...ch, handle: GROUPS.studio.handle }]);
+  expect(channels.map((c) => c.page_url)).toEqual([
+    `${base}/${USERS.alice.handle}/${own.id}`,
+    `${base}/${GROUPS.studio.handle}/${ch.id}`,
+  ]);
 });
 
 test("addMemberFor puts someone on the roster; listMembersFor needs only read", async () => {

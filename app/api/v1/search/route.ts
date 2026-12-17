@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { authenticateApiToken, apiError, attachPreviews, json } from "@/lib/colosseum/api-auth";
+import {
+  authenticateApiToken,
+  apiError,
+  attachPreviews,
+  json,
+  withChannelUrls,
+} from "@/lib/colosseum/api-auth";
 import { searchChannels, viewerScope } from "@/lib/colosseum/channel";
 import { searchColumns } from "@/lib/colosseum/column";
 import { searchProfiles } from "@/lib/colosseum/user";
@@ -39,7 +45,11 @@ export async function GET(req: Request) {
       searchChannels(viewer, q, limit),
       searchColumns(viewer, q, limit),
     ]);
-    return json({ profiles, channels, blocks: await attachPreviews(columns) });
+    return json({
+      profiles,
+      channels: await withChannelUrls(channels),
+      blocks: await attachPreviews(columns),
+    });
   } catch (e) {
     logError("search.GET", `search failed for user ${auth.userId}`, e);
     return apiError("Search failed.", 500);

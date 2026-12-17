@@ -4,6 +4,15 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.1] - 2026-12-17
+
+### Added
+
+- Channels and blocks from the REST API and MCP carry `page_url`, an absolute
+  link to their page, and html blocks also carry `full_page_url` for the
+  full-screen view. Agents no longer have to guess the route, which needs the
+  channel owner's handle rather than the block creator's.
+
 ## [1.17.0] - 2026-12-17
 
 ### Added

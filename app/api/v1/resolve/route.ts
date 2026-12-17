@@ -6,6 +6,7 @@ import {
   attachPreview,
   authorizeChannelRead,
   json,
+  withChannelUrl,
 } from "@/lib/colosseum/api-auth";
 import { getChannel } from "@/lib/colosseum/channel";
 import { getColumn } from "@/lib/colosseum/column";
@@ -45,7 +46,7 @@ export async function GET(req: Request) {
       // or not it exists — a link to one resolves to nothing for an outsider.
       const denied = await authorizeChannelRead(channel, auth.userId);
       if (denied) return denied;
-      result.channel = channel;
+      result.channel = await withChannelUrl(channel!);
 
       if (link.blockId !== undefined) {
         const block = await getColumn(link.blockId, { html: false });

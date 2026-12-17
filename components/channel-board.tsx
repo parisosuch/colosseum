@@ -311,6 +311,10 @@ export default function ChannelBoard({
   // instead of caching "no preview" on the very first miss. Not component
   // state: a bump doesn't need its own render.
   const screenshotRetries = useRef(new Map<string, number>());
+  // Html blocks whose source was saved in the editor, by preview key, with the
+  // server time of the save. A picture captured before then shows the old
+  // source, so the poll keeps waiting for a newer one.
+  const staleBefore = useRef(new Map<string, string>());
   // ponytail: polled with backoff + an attempt cap (no websocket/SSE); bump
   // this to re-run the hydrate effect, either off a timer or when a hidden tab
   // comes back.
@@ -487,12 +491,15 @@ export default function ChannelBoard({
         const updates = new Map<string, ColumnScreenshot>();
         for (const url of missing) {
           const row = fetched.get(url);
-          if (row?.image_url) {
+          const savedAt = staleBefore.current.get(url);
+          const outdated = !!savedAt && !!row && (row.captured_at ?? "") < savedAt;
+          if (row?.image_url && !outdated) {
             updates.set(url, row);
             screenshotRetries.current.delete(url);
+            staleBefore.current.delete(url);
             continue;
           }
-          if (fetched.has(url)) {
+          if (fetched.has(url) && !outdated) {
             // A row exists but has no image — capture ran and failed
             // permanently. Settle now; no point polling further.
             updates.set(url, row!);
@@ -505,7 +512,10 @@ export default function ChannelBoard({
           const attempts = (screenshotRetries.current.get(url) ?? 0) + 1;
           screenshotRetries.current.set(url, attempts);
           if (attempts >= SCREENSHOT_MAX_ATTEMPTS) {
-            updates.set(url, { url, image_url: null, title: null, captured_at: null });
+            // An edited block whose new capture never landed keeps the picture
+            // it had.
+            updates.set(url, row ?? { url, image_url: null, title: null, captured_at: null });
+            staleBefore.current.delete(url);
           } else {
             pendingAttempts = Math.min(pendingAttempts ?? attempts, attempts);
           }
@@ -630,6 +640,21 @@ export default function ChannelBoard({
     setScreenshots((prev) => {
       const next = new Map(prev);
       next.delete(url);
+      return next;
+    });
+  }, []);
+
+  // An html block was saved from the editor: show its card as pending until
+  // the recapture lands.
+  const handleHtmlSaved = useCallback((column: Column, savedAt: string) => {
+    const key = previewKey(column);
+    if (!key) return;
+    staleBefore.current.set(key, savedAt);
+    screenshotRetries.current.delete(key);
+    setScreenshots((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
       return next;
     });
   }, []);
@@ -1178,6 +1203,7 @@ export default function ChannelBoard({
         onNext={() => navigate(1)}
         hasPrev={hasPrev}
         hasNext={hasNext}
+        onHtmlSaved={handleHtmlSaved}
       />
 
       {/* Add-block modal (table view). handleBlockAdded closes it on success. */}

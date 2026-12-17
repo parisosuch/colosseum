@@ -26,6 +26,20 @@ anything you own, and write only what you own. "You" includes the groups you
 belong to — a group's channels are yours to read, and yours to write if your
 role there allows it.
 
+## Page links
+
+Every channel and block the API returns carries absolute links to its page on
+this instance, so a client can link a person to it without building the route:
+
+- A channel's `page_url` is `https://{host}/{handle}/{id}`.
+- A block's `page_url` is `https://{host}/{handle}/{channel_id}/{id}`.
+- A block's `full_page_url` is the full-screen view of an html block,
+  `.../{id}/full`, and `null` for every other type.
+
+`{handle}` is the channel owner's, a person or a group, which is not always the
+block's `created_by_handle`. The host is the instance's configured public URL.
+A url block's `url` stays what it was: the page the block points at.
+
 ## Channels
 
 ### `GET /api/v1/channels`

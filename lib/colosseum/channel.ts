@@ -487,6 +487,20 @@ export async function ownerHandles(ownerIds: string[]): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.id, r.handle]));
 }
 
+// The owner handle of each channel in `channelIds`, keyed by channel id: the
+// `/{handle}/{id}` link for a set of blocks in one query. A channel that no
+// longer exists is absent from the map.
+export async function channelOwnerHandles(channelIds: number[]): Promise<Map<number, string>> {
+  const ids = [...new Set(channelIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: channel.id, handle: owner.handle })
+    .from(channel)
+    .innerJoin(owner, eq(owner.id, channel.owned_by))
+    .where(inArray(channel.id, ids));
+  return new Map(rows.map((r) => [r.id, r.handle]));
+}
+
 // Returns the channel row, or null when it doesn't exist. Visibility is NOT
 // enforced here — callers authorize reads explicitly (authorizeChannelRead for
 // the API; an owner/private check for the channel page) so a private channel is

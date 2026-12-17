@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 
-import { authenticateApiToken, apiError, json, parseAccess } from "@/lib/colosseum/api-auth";
+import {
+  authenticateApiToken,
+  apiError,
+  json,
+  parseAccess,
+  withChannelUrl,
+  withChannelUrls,
+} from "@/lib/colosseum/api-auth";
 import { createChannel, getViewerChannels, viewerScope } from "@/lib/colosseum/channel";
 import { resolveCreateOwner } from "@/lib/colosseum/owner";
 import { logError, logInfo } from "@/lib/log";
@@ -16,7 +23,7 @@ export async function GET(req: Request) {
 
   try {
     const channels = await getViewerChannels(await viewerScope(auth.userId));
-    return json({ channels });
+    return json({ channels: await withChannelUrls(channels) });
   } catch (e) {
     logError("channels.GET", `failed to list channels for user ${auth.userId}`, e);
     return apiError("Failed to list channels.", 500);
@@ -56,7 +63,7 @@ export async function POST(req: Request) {
   try {
     const channel = await createChannel({ title, description, access, owned_by: ownedBy });
     logInfo("channels.POST", `created channel ${channel.id} for user ${auth.userId}`);
-    return json({ channel }, 201);
+    return json({ channel: await withChannelUrl(channel) }, 201);
   } catch (e) {
     logError("channels.POST", `failed to create channel for user ${auth.userId}`, e);
     return apiError("Failed to create channel.", 500);

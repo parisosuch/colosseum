@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { authenticateApiToken, apiError, json, transferChannelFor } from "@/lib/colosseum/api-auth";
+import {
+  authenticateApiToken,
+  apiError,
+  json,
+  transferChannelFor,
+  withChannelUrl,
+} from "@/lib/colosseum/api-auth";
 import { logError, logInfo } from "@/lib/log";
 
 export const runtime = "nodejs";
@@ -35,7 +41,7 @@ export async function POST(req: Request, { params }: Ctx) {
     const result = await transferChannelFor(channelId, body.to.trim(), auth.userId);
     if (result instanceof NextResponse) return result;
     logInfo("channels.transfer.POST", `transferred channel ${channelId} to ${body.to}`);
-    return json({ channel: result });
+    return json({ channel: await withChannelUrl(result) });
   } catch (e) {
     logError("channels.transfer.POST", `failed to transfer channel ${channelId}`, e);
     return apiError("Failed to transfer the channel.", 500);

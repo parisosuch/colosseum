@@ -49,6 +49,8 @@ import {
   transferChannelFor,
   transferGroupOwnershipFor,
   updateGroupFor,
+  withChannelUrl,
+  withChannelUrls,
 } from "@/lib/colosseum/api-auth";
 import {
   Channel,
@@ -204,6 +206,14 @@ const EDITABLE_BY_TYPE: Record<string, string[]> = {
   html: ["title", "description"],
 };
 
+// Every block result carries these, and agents otherwise guess the route, often
+// with the creator's handle where the channel owner's belongs.
+const BLOCK_LINKS =
+  "Every block result carries `page_url`, the absolute link to the block's " +
+  "page, and `full_page_url`, the full-screen view of an html block (null " +
+  "for other types). Use these to link someone to a block; don't build the " +
+  "URL yourself. A url block's `url` is the page it points at, not its own.";
+
 // What create_block and update_block tell an agent about writing an html
 // block, so the page it writes renders. It names the CDNs this instance
 // allows, which a hoster can change.
@@ -223,7 +233,9 @@ function htmlBlockGuide(): string {
     "Tailwind v4 utility classes work without a <script> tag: they're " +
     "compiled on the server when the block is saved. No eval or new " +
     "Function, so libraries that compile at runtime (Babel standalone) won't " +
-    "run. The title defaults to the document's <title>. The result carries " +
+    "run. The title defaults to the document's <title>. Link someone to the " +
+    "page with the block's `full_page_url`, which opens it full-screen. The " +
+    "result also carries " +
     "`tailwind_error`: null when the classes compiled, otherwise the " +
     "compiler's message. The block is saved either way, so fix the source " +
     "and update it."
@@ -241,7 +253,7 @@ const handler = createMcpHandler(
         inputSchema: {},
       },
       asTool(async (_args: Record<string, never>, { userId }) => ({
-        channels: await getViewerChannels(await viewerScope(userId)),
+        channels: await withChannelUrls(await getViewerChannels(await viewerScope(userId))),
       })),
     );
 
@@ -267,7 +279,9 @@ const handler = createMcpHandler(
           owner: { handle: owner.handle, kind: owner.kind, about: owner.about },
         };
         if (link.channelId !== undefined) {
-          result.channel = await requireChannel(userId, link.channelId, "read");
+          result.channel = await withChannelUrl(
+            await requireChannel(userId, link.channelId, "read"),
+          );
           if (link.blockId !== undefined) {
             const block = await getColumn(link.blockId, { html: false });
             // Must be in the channel the link named; one that isn't is as good
@@ -294,7 +308,12 @@ const handler = createMcpHandler(
         if (!owner) throw new Error("Not found.");
         return {
           owner: { handle: owner.handle, kind: owner.kind, about: owner.about },
-          channels: await getVisibleOwnerChannels(owner.id, await viewerScope(userId)),
+          channels: await withChannelUrls(
+            (await getVisibleOwnerChannels(owner.id, await viewerScope(userId))).map((c) => ({
+              ...c,
+              handle: owner.handle,
+            })),
+          ),
         };
       }),
     );
@@ -323,7 +342,11 @@ const handler = createMcpHandler(
           searchChannels(viewer, query, n),
           searchColumns(viewer, query, n),
         ]);
-        return { profiles, channels, blocks: await attachPreviews(columns) };
+        return {
+          profiles,
+          channels: await withChannelUrls(channels),
+          blocks: await attachPreviews(columns),
+        };
       }),
     );
 
@@ -1123,7 +1146,7 @@ const handler = createMcpHandler(
       asTool(async ({ channelId, to }: { channelId: number; to: string }, { userId }) => {
         const result = await transferChannelFor(channelId, to, userId);
         if (result instanceof NextResponse) throw await denialToError(result);
-        return { channel: result };
+        return { channel: await withChannelUrl(result) };
       }),
     );
 
@@ -1157,12 +1180,14 @@ const handler = createMcpHandler(
           const title = args.title.trim();
           if (!title) throw new Error("`title` is required.");
           return {
-            channel: await createChannel({
-              title,
-              description: args.description,
-              access: parseAccess(args, "public"),
-              owned_by: await resolveCreateOwner(userId, args.owner),
-            }),
+            channel: await withChannelUrl(
+              await createChannel({
+                title,
+                description: args.description,
+                access: parseAccess(args, "public"),
+                owned_by: await resolveCreateOwner(userId, args.owner),
+              }),
+            ),
           };
         },
       ),
@@ -1171,11 +1196,13 @@ const handler = createMcpHandler(
     server.registerTool(
       "get_channel",
       {
-        description: "Fetch a channel by id (public or owned).",
+        description:
+          "Fetch a channel by id (public or owned). `page_url` is the absolute " +
+          "link to the channel's page; use it to link someone to the channel.",
         inputSchema: { id: z.number().int() },
       },
       asTool(async ({ id }: { id: number }, { userId }) => ({
-        channel: await requireChannel(userId, id, "read"),
+        channel: await withChannelUrl(await requireChannel(userId, id, "read")),
       })),
     );
 
@@ -1206,11 +1233,13 @@ const handler = createMcpHandler(
           const title = args.title !== undefined ? args.title.trim() : channel.title;
           if (!title) throw new Error("`title` cannot be empty.");
           return {
-            channel: await updateChannel(args.id, {
-              title,
-              description: args.description ?? channel.description,
-              access: parseAccess(args, channel.access),
-            }),
+            channel: await withChannelUrl(
+              await updateChannel(args.id, {
+                title,
+                description: args.description ?? channel.description,
+                access: parseAccess(args, channel.access),
+              }),
+            ),
           };
         },
       ),
@@ -1333,6 +1362,8 @@ const handler = createMcpHandler(
           "captures in the background, so it comes back null here — poll get_block " +
           "until `preview` lands. Optional `tags` are alphanumeric with dashes; " +
           "anything else is stripped.\n\n" +
+          BLOCK_LINKS +
+          "\n\n" +
           "A url is ingested as what it points at: a tweet, a YouTube video or " +
           "channel, a Spotify item, a GitHub repo or account, an Instagram post, " +
           "or a direct image each become that kind of block, with its details " +
@@ -1459,7 +1490,7 @@ const handler = createMcpHandler(
     server.registerTool(
       "get_block",
       {
-        description: "Fetch a block (visible if its channel is public or owned).",
+        description: "Fetch a block (visible if its channel is public or owned). " + BLOCK_LINKS,
         inputSchema: { id: z.number().int() },
       },
       asTool(async ({ id }: { id: number }, { userId }) => ({

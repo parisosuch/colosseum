@@ -17,7 +17,13 @@ import {
   canReadChannel,
   viewerScope,
 } from "./channel";
-import { deleteChannel, getChannel, transferChannel } from "./channel";
+import {
+  channelOwnerHandles,
+  deleteChannel,
+  getChannel,
+  ownerHandles,
+  transferChannel,
+} from "./channel";
 import {
   putFileBlobFromUrl,
   putImageBlob,
@@ -89,6 +95,7 @@ import {
   sharePath,
 } from "./share-link";
 import { logError, logInfo } from "@/lib/log";
+import { blockPageUrls, channelPageUrl, siteUrl } from "@/lib/page-url";
 
 // Tokens look like `clsm_<43 base64url chars>`. The prefix namespaces the secret
 // (so it's greppable in logs/secret scanners) and the random part has 256 bits
@@ -799,12 +806,6 @@ export async function removeMemberFor(
 // channel, and only a private channel takes them.
 // ---------------------------------------------------------------------------
 
-// Absolute, so a client can hand the link straight to someone. Built from the
-// same base Better Auth and the notification emails use.
-function siteUrl(path: string): string {
-  return `${(process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(/\/$/, "")}${path}`;
-}
-
 // A channel's live links (block links included), newest first. Expired ones
 // stay listed until revoked. Manage-authorized: the list says who the channel
 // has been opened to.
@@ -1090,8 +1091,14 @@ export async function leaveChannel(
 // - null            -> no row yet, still capturing (or never triggered) — keep polling.
 // - { failed: true } -> capture ran and failed permanently — stop polling.
 // - { image_url, title } -> captured successfully.
+//
+// `page_url` and `full_page_url` are absolute links to the block's page and, for
+// an html block, its full-page view, so a client can link a person to it
+// without rebuilding the route. Null only if the channel vanished mid-request.
 export type BlockWithPreview = ApiBlock & {
   preview: { image_url: string; title: string } | { failed: true } | null;
+  page_url: string | null;
+  full_page_url: string | null;
 };
 
 function toPreview(row: { image_url: string | null; title: string | null } | undefined) {
@@ -1113,17 +1120,56 @@ export function toApiBlock(block: Column): ApiBlock {
   return rest;
 }
 
-export async function attachPreview(block: Column): Promise<BlockWithPreview> {
-  const api = toApiBlock(block);
-  if (block.type !== "url" || !block.url) return { ...api, preview: null };
-  return { ...api, preview: toPreview((await getScreenshot(block.url)) ?? undefined) };
+function pageUrlsFor(block: Column, handle: string | undefined) {
+  return handle ? blockPageUrls(block, handle) : { page_url: null, full_page_url: null };
 }
 
+export async function attachPreview(block: Column): Promise<BlockWithPreview> {
+  const isUrl = block.type === "url" && !!block.url;
+  const [shot, handles] = await Promise.all([
+    isUrl ? getScreenshot(block.url!) : Promise.resolve(null),
+    channelOwnerHandles([block.channel_id]),
+  ]);
+  return {
+    ...toApiBlock(block),
+    preview: isUrl ? toPreview(shot ?? undefined) : null,
+    ...pageUrlsFor(block, handles.get(block.channel_id)),
+  };
+}
+
+// One screenshot query and one owner-handle query for the whole list.
 export async function attachPreviews(blocks: Column[]): Promise<BlockWithPreview[]> {
   const urls = blocks.filter((b) => b.type === "url" && b.url).map((b) => b.url!);
-  const screenshots = await getScreenshotsForUrls(urls);
+  const [screenshots, handles] = await Promise.all([
+    getScreenshotsForUrls(urls),
+    channelOwnerHandles(blocks.map((b) => b.channel_id)),
+  ]);
   return blocks.map((b) => ({
     ...toApiBlock(b),
     preview: b.type === "url" && b.url ? toPreview(screenshots.get(b.url)) : null,
+    ...pageUrlsFor(b, handles.get(b.channel_id)),
   }));
+}
+
+// A channel as the REST API and the MCP tools return it, with `page_url`, the
+// absolute link to its page. A channel already carrying its owner's `handle`
+// (the list and search paths join it) costs no lookup; the rest share one.
+export type ApiChannel<C extends Channel = Channel> = C & { page_url: string | null };
+
+export async function withChannelUrls<C extends Channel & { handle?: string }>(
+  channels: C[],
+): Promise<ApiChannel<C>[]> {
+  const missing = channels.filter((c) => !c.handle).map((c) => c.owned_by);
+  const handles = await ownerHandles(missing);
+  return channels.map((c) => {
+    const handle = c.handle || handles.get(c.owned_by);
+    return { ...c, page_url: handle ? channelPageUrl(handle, c.id) : null };
+  });
+}
+
+export async function withChannelUrl<C extends Channel & { handle?: string }>(
+  channel: C,
+): Promise<ApiChannel<C>> {
+  const [result] = await withChannelUrls([channel]);
+  return result;
 }

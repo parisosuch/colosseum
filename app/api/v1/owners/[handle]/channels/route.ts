@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { authenticateApiToken, apiError, json } from "@/lib/colosseum/api-auth";
+import { authenticateApiToken, apiError, json, withChannelUrls } from "@/lib/colosseum/api-auth";
 import { getVisibleOwnerChannels, viewerScope } from "@/lib/colosseum/channel";
 import { getOwnerByHandle } from "@/lib/colosseum/owner";
 import { logError } from "@/lib/log";
@@ -30,7 +30,7 @@ export async function GET(req: Request, { params }: Ctx) {
     const channels = await getVisibleOwnerChannels(owner.id, await viewerScope(auth.userId));
     return json({
       owner: { handle: owner.handle, kind: owner.kind, about: owner.about },
-      channels,
+      channels: await withChannelUrls(channels.map((c) => ({ ...c, handle: owner.handle }))),
     });
   } catch (e) {
     logError("owners.channels.GET", `failed to list channels for ${handle}`, e);

@@ -86,6 +86,12 @@ immediately with `preview: null`, and `get_block` reports the same three states
 the REST API documents — `null` while capturing, `{ "failed": true }` after a
 permanent failure, `{ "image_url", "title" }` once it lands.
 
+Channels and blocks come back with the same page links the REST API documents
+under "Page links" in [api.md](api.md): `page_url` on every channel and block,
+and `full_page_url` on an html block (null on the rest). The block tool
+descriptions tell agents to link with these rather than build the route, which
+needs the channel owner's handle, not the block creator's.
+
 `create_block` with `type: "html"` takes the page source in `html` and an
 optional `title`, which defaults to the document's `<title>`; `update_block`
 replaces an html block's source with `html`. The rules are the REST API's (see

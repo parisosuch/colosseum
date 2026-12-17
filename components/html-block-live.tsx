@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Code } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -19,14 +19,24 @@ import { htmlBlockFrameSrcAction } from "@/lib/colosseum/html-block-actions";
 // Escape pressed inside the frame stays in the frame's document, so it can't
 // close the modal. Tab and Shift+Tab still leave the frame, and the Open link
 // just above it is the next stop back.
+//
+// `onEdit` adds an Edit button that opens the editor, for someone who may edit
+// the block on a device that allows it. `version` changes after a save, which
+// reloads the frame.
 export function HtmlBlockLive({
   blockId,
   title,
   fullPageHref,
+  onEdit,
+  onEditWarm,
+  version = 0,
 }: {
   blockId: number;
   title: string;
   fullPageHref: string;
+  onEdit?: () => void;
+  onEditWarm?: () => void;
+  version?: number;
 }) {
   const shareToken = useShare()?.token;
   // undefined while the URL is on its way; null when the block can't be shown.
@@ -48,21 +58,36 @@ export function HtmlBlockLive({
     return () => {
       cancelled = true;
     };
-  }, [blockId, shareToken, attempt]);
+  }, [blockId, shareToken, attempt, version]);
 
   return (
     <div className="flex h-[70vh] w-full flex-col gap-2 md:h-full">
       <div className="flex shrink-0 items-center justify-between gap-3">
         <UserMadeBadge />
-        <Button asChild variant="outline" size="sm" className="shrink-0">
-          <Link href={fullPageHref}>
-            Open full page
-            <ArrowUpRight className="size-3.5" aria-hidden />
-          </Link>
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onEdit ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onEdit}
+              onPointerEnter={onEditWarm}
+              onFocus={onEditWarm}
+            >
+              <Code className="size-3.5" aria-hidden />
+              Edit HTML
+            </Button>
+          ) : null}
+          <Button asChild variant="outline" size="sm">
+            <Link href={fullPageHref}>
+              Open full page
+              <ArrowUpRight className="size-3.5" aria-hidden />
+            </Link>
+          </Button>
+        </div>
       </div>
       {src ? (
         <HtmlBlockFrame
+          key={`${src}#${version}`}
           src={src}
           title={title}
           className="min-h-0 w-full flex-1 rounded-md border bg-white"

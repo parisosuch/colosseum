@@ -57,6 +57,7 @@ import { Textarea } from "@/components/ui/textarea";
 import TagInput from "@/components/tag-input";
 import { useShare } from "@/components/share-context";
 import { SaveBlockButton } from "@/components/save-block-button";
+import { useMediaQuery, VIEW_ONLY_QUERY } from "@/components/use-media-query";
 
 type BlockModalProps = {
   // The block to show, or null when nothing is open. The channel board owns this.
@@ -84,6 +85,9 @@ type BlockModalProps = {
   onNext: () => void;
   hasPrev: boolean;
   hasNext: boolean;
+  // An html block's source was saved from the editor at `savedAt` (server
+  // time), so its card picture is about to change.
+  onHtmlSaved?: (column: Column, savedAt: string) => void;
 };
 
 // Renders a live draft in the browser, the one case the server can't cover.
@@ -111,6 +115,10 @@ const BlockChannelPicker = dynamic(loadChannelPicker, { ssr: false });
 // Owner-only and behind a click, like Move.
 const ShareLinks = dynamic(() => import("./share-links"), { ssr: false });
 const DeleteBlockDialog = dynamic(loadDeleteDialog, { ssr: false });
+// The HTML editor brings CodeMirror with it, so it loads only once someone with
+// edit rights asks for it.
+const loadHtmlEditor = () => import("./html-editor/html-editor-dialog");
+const HtmlEditorDialog = dynamic(loadHtmlEditor, { ssr: false });
 
 // A dialog whose contents are code-split: nothing renders (so no chunk is
 // fetched) until the trigger is used, and once it has been, the dialog stays
@@ -317,6 +325,7 @@ export default function BlockModal({
   onNext,
   hasPrev,
   hasNext,
+  onHtmlSaved,
 }: BlockModalProps) {
   const lastColumn = useRef<Column | null>(column);
   if (column) lastColumn.current = column;
@@ -331,9 +340,11 @@ export default function BlockModal({
         className="flex flex-col w-[97vw] h-[95vh] md:h-[97vh] !max-w-none p-4 outline-none"
         onKeyDown={(e) => {
           // Arrow keys step between blocks — but not while editing a field,
-          // where the arrows should move the cursor.
-          const tag = (e.target as HTMLElement).tagName;
-          if (tag === "INPUT" || tag === "TEXTAREA") return;
+          // where the arrows should move the cursor. That includes the HTML
+          // editor's CodeMirror, whose portal still bubbles React events here.
+          const target = e.target as HTMLElement;
+          if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
+          if (target.isContentEditable) return;
           if (e.key === "ArrowLeft" && hasPrev) {
             e.preventDefault();
             onPrev();
@@ -360,6 +371,7 @@ export default function BlockModal({
             onNext={onNext}
             hasPrev={hasPrev}
             hasNext={hasNext}
+            onHtmlSaved={onHtmlSaved}
             onClose={() => onOpenChange(false)}
           />
         ) : null}
@@ -385,6 +397,7 @@ function BlockModalBody({
   onNext,
   hasPrev,
   hasNext,
+  onHtmlSaved,
   onClose,
 }: {
   column: Column;
@@ -401,6 +414,7 @@ function BlockModalBody({
   onNext: () => void;
   hasPrev: boolean;
   hasNext: boolean;
+  onHtmlSaved?: (column: Column, savedAt: string) => void;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(column.title ?? "");
@@ -509,6 +523,18 @@ function BlockModalBody({
 
   const confirmDelete = useDeferredDialog(loadDeleteDialog);
 
+  // HTML blocks are viewed but not edited on phones and touch-first devices.
+  const viewOnlyDevice = useMediaQuery(VIEW_ONLY_QUERY);
+  const htmlEditor = useDeferredDialog(loadHtmlEditor);
+  // Bumped by each save from the editor, which reloads the live frame.
+  const [htmlVersion, setHtmlVersion] = useState(0);
+  // Each opening starts the editor fresh from the saved source.
+  const [editorSession, setEditorSession] = useState(0);
+  const editHtml = () => {
+    setEditorSession((n) => n + 1);
+    htmlEditor.show();
+  };
+
   const handleDelete = async () => {
     try {
       await deleteColumnAction(column.id);
@@ -591,7 +617,10 @@ function BlockModalBody({
       onTouchEnd={handleTouchEnd}
       className="flex flex-1 min-h-0 flex-col md:flex-row pt-4 px-4 gap-4 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      <div className="flex w-full min-h-0 items-center justify-center p-2 md:w-3/4 md:p-6">
+      {/* Below md the body scrolls, so this keeps its content's height: with
+          min-h-0 it shrank, and a tall html block's centered bar overflowed
+          above the top where nothing could scroll to it. */}
+      <div className="flex w-full shrink-0 items-center justify-center p-2 md:min-h-0 md:w-3/4 md:shrink md:p-6">
         {column.type === "text" ? (
           <MarkdownEditor
             text={text}
@@ -669,11 +698,31 @@ function BlockModalBody({
             />
           </div>
         ) : column.type === "html" ? (
-          <HtmlBlockLive
-            blockId={column.id}
-            title={column.title || "HTML block"}
-            fullPageHref={artifactPath(share?.base ?? `/${handle}/${column.channel_id}`, column.id)}
-          />
+          <>
+            <HtmlBlockLive
+              blockId={column.id}
+              title={column.title || "HTML block"}
+              fullPageHref={artifactPath(
+                share?.base ?? `/${handle}/${column.channel_id}`,
+                column.id,
+              )}
+              version={htmlVersion}
+              onEdit={canEdit && !share && !viewOnlyDevice ? editHtml : undefined}
+              onEditWarm={htmlEditor.warm}
+            />
+            {htmlEditor.mounted ? (
+              <HtmlEditorDialog
+                key={editorSession}
+                open={htmlEditor.open}
+                onOpenChange={htmlEditor.setOpen}
+                target={{ kind: "edit", blockId: column.id, title: column.title || "HTML block" }}
+                onSaved={(savedAt) => {
+                  setHtmlVersion((n) => n + 1);
+                  onHtmlSaved?.(column, savedAt);
+                }}
+              />
+            ) : null}
+          </>
         ) : column.type === "channel" ? (
           <Link
             href={`/${column.linked_channel?.handle}/${column.linked_channel_id}`}

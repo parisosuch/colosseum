@@ -127,8 +127,14 @@ export function htmlBlockResponse(source: string): Response {
   });
 }
 
-export function htmlBlockError(status: 404 | 500): Response {
-  return new Response(status === 404 ? "Not found." : "Something went wrong.", {
+const ERROR_TEXT = {
+  404: "Not found.",
+  413: "This HTML is over the 1 MB limit.",
+  500: "Something went wrong.",
+} as const;
+
+export function htmlBlockError(status: keyof typeof ERROR_TEXT): Response {
+  return new Response(ERROR_TEXT[status], {
     status,
     headers: { ...htmlBlockHeaders(), "Content-Type": "text/plain; charset=utf-8" },
   });
@@ -193,6 +199,86 @@ export function htmlBlockOrigin(value: string | undefined = process.env.HTML_BLO
 
 export function htmlBlockSrc(blockId: number, now: number = Date.now()): string {
   return `${htmlBlockOrigin()}/api/html/${blockId}?t=${signHtmlBlock(blockId, now)}`;
+}
+
+// --- Drafts ----------------------------------------------------------------
+
+// The editor's live preview posts unsaved source to /api/html/draft, which
+// serves it under the same CSP and Tailwind compile as a saved block. Three
+// things keep that endpoint from serving arbitrary HTML to anyone but the
+// editor who typed it:
+//
+// - A draft token, minted only for a signed-in user, and for an edit only after
+//   the same check updateHtmlBlock makes. The endpoint re-checks edit rights
+//   with the user the token names. Cookies aren't consulted, so this works when
+//   HTML_BLOCK_ORIGIN puts the endpoint on another domain.
+// - POST only, with an Origin of the app itself, so another site can't submit a
+//   form to it, and neither can a block, whose opaque origin sends `null`.
+// - The token travels in the POST body, never in a URL.
+
+export type HtmlDraftScope = {
+  userId: string;
+  // The block being edited, or null for a block that doesn't exist yet.
+  blockId: number | null;
+};
+
+function draftMac(scope: HtmlDraftScope, expires: number): string {
+  return createHmac("sha256", signingKey())
+    .update(`colosseum:html-draft:${scope.userId}:${scope.blockId ?? 0}:${expires}`)
+    .digest("base64url");
+}
+
+// `<expiry seconds>.<block id or 0>.<user id, base64url>.<hmac>`. Mint only
+// after checking the user may edit that block (assertCanEditHtmlBlock), or is
+// signed in for a new one.
+export function signHtmlDraft(scope: HtmlDraftScope, now: number = Date.now()): string {
+  const expires = Math.floor(now / 1000) + HTML_BLOCK_URL_TTL_SECONDS;
+  const user = Buffer.from(scope.userId).toString("base64url");
+  return `${expires}.${scope.blockId ?? 0}.${user}.${draftMac(scope, expires)}`;
+}
+
+export function verifyHtmlDraftToken(
+  token: unknown,
+  now: number = Date.now(),
+): HtmlDraftScope | null {
+  if (typeof token !== "string") return null;
+  const match = /^(\d{1,12})\.(\d{1,15})\.([A-Za-z0-9_-]{1,200})\.([A-Za-z0-9_-]{43})$/.exec(token);
+  if (!match) return null;
+  const expires = Number(match[1]);
+  if (expires * 1000 <= now) return null;
+  const blockId = Number(match[2]);
+  const scope = {
+    userId: Buffer.from(match[3], "base64url").toString(),
+    blockId: blockId > 0 ? blockId : null,
+  };
+  const given = Buffer.from(match[4]);
+  const expected = Buffer.from(draftMac(scope, expires));
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  return scope;
+}
+
+export function htmlDraftUrl(): string {
+  return `${htmlBlockOrigin()}/api/html/draft`;
+}
+
+// The app's own origin, the only page that may post a draft.
+function appOrigin(): string {
+  const raw = process.env.BETTER_AUTH_URL?.trim() || "http://localhost:3000";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "";
+  }
+}
+
+// Whether a draft request came from the editor: a form the app's own page
+// submitted into a frame. Browsers set these headers, and page scripts can't.
+export function htmlDraftRequestAllowed(headers: Headers): boolean {
+  const dest = headers.get("sec-fetch-dest");
+  if (dest && dest !== "iframe") return false;
+  const origin = headers.get("origin");
+  if (!origin || origin === "null") return false;
+  return origin === appOrigin() || headers.get("sec-fetch-site") === "same-origin";
 }
 
 // --- Saving ----------------------------------------------------------------
@@ -301,35 +387,38 @@ export async function createHtmlBlock(input: {
   return afterHtmlSave(block, html);
 }
 
-// Replace an HTML block's source. The caller must be able to read the block's
-// channel and be its owner or the block's creator, the same rule as any other
-// block edit. Title, description and tags are edited the way they are on any
-// block.
+// Who may change an HTML block's source: someone who can read the block's
+// channel and is its owner or the block's creator, the same rule as any other
+// block edit. Returns the block with its source, or throws HtmlBlockSaveError.
+// The editor, its draft preview and updateHtmlBlock all check through here.
+export async function assertCanEditHtmlBlock(userId: string, blockId: number): Promise<Column> {
+  const existing = Number.isSafeInteger(blockId) ? await getColumn(blockId, { html: false }) : null;
+  const channel = existing ? await getChannel(existing.channel_id) : null;
+  if (
+    !existing ||
+    !channel ||
+    !canReadChannel(channel, await resolveChannelViewer(channel, userId))
+  ) {
+    throw new HtmlBlockSaveError(404, "Not found.");
+  }
+  if (!canManageChannel(channel, await viewerScope(userId)) && existing.created_by !== userId) {
+    throw new HtmlBlockSaveError(403, "You do not have permission to modify this block.");
+  }
+  if (existing.type !== "html") {
+    throw new HtmlBlockSaveError(400, "That block isn't an html block.");
+  }
+  return existing;
+}
+
+// Replace an HTML block's source. Title, description and tags are edited the
+// way they are on any block.
 export async function updateHtmlBlock(input: {
   userId: string;
   blockId: number;
   html: string;
 }): Promise<HtmlBlockSaved> {
   const html = checkSource(input.html);
-
-  const existing = await getColumn(input.blockId, { html: false });
-  const channel = existing ? await getChannel(existing.channel_id) : null;
-  if (
-    !existing ||
-    !channel ||
-    !canReadChannel(channel, await resolveChannelViewer(channel, input.userId))
-  ) {
-    throw new HtmlBlockSaveError(404, "Not found.");
-  }
-  if (
-    !canManageChannel(channel, await viewerScope(input.userId)) &&
-    existing.created_by !== input.userId
-  ) {
-    throw new HtmlBlockSaveError(403, "You do not have permission to modify this block.");
-  }
-  if (existing.type !== "html") {
-    throw new HtmlBlockSaveError(400, "That block isn't an html block.");
-  }
+  await assertCanEditHtmlBlock(input.userId, input.blockId);
 
   const block = await updateColumn(input.blockId, { text: html });
   return afterHtmlSave(block, html);

@@ -53,6 +53,20 @@ export function htmlFileTitle(name: string, html: string): string | undefined {
 
 // What to tell someone whose block saved but whose Tailwind classes didn't
 // compile. The block still renders, without the Tailwind styles.
-export function tailwindErrorMessage(error: string): string {
-  return `Block added without its Tailwind styles. Tailwind couldn't compile the page's classes: ${error}`;
+export function tailwindErrorMessage(error: string, done: "added" | "saved" = "added"): string {
+  return `Block ${done} without its Tailwind styles. Tailwind couldn't compile the page's classes: ${error}`;
 }
+
+// What the editor starts a new block from: a whole document, so a <head> or a
+// script added to it lands where it would in a file.
+export const NEW_HTML_BLOCK_SOURCE = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+  </head>
+  <body class="p-8 font-sans">
+    <h1 class="text-2xl font-semibold">Hello</h1>
+  </body>
+</html>
+`;

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { ChevronLeftIcon, ImageIcon, PlusIcon } from "lucide-react";
+import { ChevronLeftIcon, Code, ImageIcon, PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/lib/colosseum/actions";
 import {
   HTML_BLOCK_MAX_BYTES,
+  NEW_HTML_BLOCK_SOURCE,
   htmlFileTitle,
   htmlSourceTooLarge,
   isHtmlDocument,
@@ -31,6 +33,12 @@ import CreateChannelForm from "@/components/create-channel-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useMediaQuery, VIEW_ONLY_QUERY } from "@/components/use-media-query";
+
+// The HTML editor brings CodeMirror with it, so it loads only when someone
+// starts a new HTML block (and warms on hover of the button that does).
+const loadHtmlEditor = () => import("@/components/html-editor/html-editor-dialog");
+const HtmlEditorDialog = dynamic(loadHtmlEditor, { ssr: false });
 
 export type PickableChannel = { id: number; title: string; private: boolean };
 
@@ -54,11 +62,16 @@ export function useAddBlockFlow(
   const [file, setFile] = useState<File | null>(null);
   // A pasted HTML document is offered as an HTML block; this keeps it text.
   const [htmlAsText, setHtmlAsText] = useState(false);
+  // Source written in the HTML editor, which becomes an HTML block.
+  const [htmlSource, setHtmlSource] = useState<string | null>(null);
+  // The editor stays mounted once opened so closing it animates; `session`
+  // remounts it fresh on each opening.
+  const [htmlEditor, setHtmlEditor] = useState({ mounted: false, open: false, session: 0 });
   const [submitting, setSubmitting] = useState(false);
   const [channelQuery, setChannelQuery] = useState("");
   const router = useRouter();
 
-  const hasContent = file != null || text.trim() !== "";
+  const hasContent = file != null || htmlSource != null || text.trim() !== "";
   const pastedHtml = file == null && !htmlAsText && isHtmlDocument(text);
   const q = channelQuery.trim().toLowerCase();
   const filteredChannels = q ? channels.filter((c) => c.title.toLowerCase().includes(q)) : channels;
@@ -68,9 +81,16 @@ export function useAddBlockFlow(
     setText("");
     setFile(null);
     setHtmlAsText(false);
+    setHtmlSource(null);
+    setHtmlEditor((e) => ({ ...e, open: false }));
     setSubmitting(false);
     setChannelQuery("");
   };
+
+  const openHtmlEditor = () =>
+    setHtmlEditor((e) => ({ mounted: true, open: true, session: e.session + 1 }));
+  const setHtmlEditorOpen = (next: boolean) => setHtmlEditor((e) => ({ ...e, open: next }));
+  const warmHtmlEditor = () => void loadHtmlEditor();
 
   const onOpenChange = (next: boolean) => {
     setOpen(next);
@@ -90,15 +110,27 @@ export function useAddBlockFlow(
     }
     setFile(selected);
     setText("");
+    setHtmlSource(null);
   };
 
-  const addToChannel = async (channelId: number): Promise<boolean> => {
+  // `written` is the editor's source when it adds straight from the editor, before
+  // the state it just set has landed.
+  const addToChannel = async (
+    channelId: number,
+    written: string | null = htmlSource,
+  ): Promise<boolean> => {
     if (submitting) return false;
     setSubmitting(true);
     try {
       let added: Column;
       let tailwindError: string | null = null;
-      if (file && isHtmlFile(file)) {
+      if (written != null) {
+        if (htmlSourceTooLarge(written)) throw new Error("That HTML is too large (max 1MB).");
+        ({ block: added, tailwindError } = await uploadHtmlColumnAction({
+          channelId,
+          html: written,
+        }));
+      } else if (file && isHtmlFile(file)) {
         const html = await file.text();
         // Checked again here because a file's size counts bytes before any
         // decoding, and the server's cap counts the UTF-8 source.
@@ -173,6 +205,12 @@ export function useAddBlockFlow(
     pastedHtml,
     htmlAsText,
     setHtmlAsText,
+    htmlSource,
+    setHtmlSource,
+    htmlEditor,
+    openHtmlEditor,
+    setHtmlEditorOpen,
+    warmHtmlEditor,
     submitting,
     channelQuery,
     setChannelQuery,
@@ -195,7 +233,43 @@ export type AddBlockFlow = ReturnType<typeof useAddBlockFlow>;
 // `advanceOnEnter` makes Enter go to the channel step (Shift+Enter still
 // inserts a newline) — desktop only; a mobile soft-keyboard Enter should stay a
 // newline.
-export function AddBlockBody({
+export function AddBlockBody(props: {
+  flow: AddBlockFlow;
+  tall?: boolean;
+  advanceOnEnter?: boolean;
+}) {
+  const { flow } = props;
+  const { htmlEditor, fixedChannelId } = flow;
+  return (
+    <>
+      <AddBlockStep {...props} />
+      {/* Outside the steps, so moving on to the channel picker doesn't
+          unmount it mid-animation. */}
+      {htmlEditor.mounted ? (
+        <HtmlEditorDialog
+          key={htmlEditor.session}
+          open={htmlEditor.open}
+          onOpenChange={flow.setHtmlEditorOpen}
+          target={{
+            kind: "new",
+            // A pasted document opens as itself.
+            initial: flow.htmlSource ?? (flow.pastedHtml ? flow.text : NEW_HTML_BLOCK_SOURCE),
+            doneLabel: fixedChannelId != null ? "Add block" : "Continue",
+          }}
+          onDraft={flow.setHtmlSource}
+          onDone={async (source) => {
+            flow.setHtmlSource(source);
+            if (fixedChannelId != null) return flow.addToChannel(fixedChannelId, source);
+            flow.setStep("channel");
+            return true;
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function AddBlockStep({
   flow,
   tall = false,
   advanceOnEnter = false,
@@ -215,6 +289,10 @@ export function AddBlockBody({
     pastedHtml,
     htmlAsText,
     setHtmlAsText,
+    htmlSource,
+    setHtmlSource,
+    openHtmlEditor,
+    warmHtmlEditor,
     submitting,
     channelQuery,
     setChannelQuery,
@@ -225,6 +303,9 @@ export function AddBlockBody({
     addToNewChannel,
     fixedChannelId,
   } = flow;
+  // HTML blocks are written at a keyboard: phones and touch-first devices
+  // can add one by paste or file, but don't get the editor.
+  const canWriteHtml = !useMediaQuery(VIEW_ONLY_QUERY);
   // A pasted document can go in as either kind; the row says which and flips it.
   const showHtmlChoice = file == null && isHtmlDocument(text);
   // Continue goes to the channel picker, or straight in when the channel is
@@ -235,6 +316,44 @@ export function AddBlockBody({
   };
 
   if (step === "content") {
+    if (htmlSource != null) {
+      // Written in the editor: the summary stands in for the textarea, so a
+      // stray keystroke can't replace a page someone wrote.
+      const lines = htmlSource.split("\n").length;
+      return (
+        <div className={`flex flex-col gap-3 px-4 pb-6 ${tall ? "min-h-0 flex-1" : ""}`}>
+          <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+            <Code className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1">
+              HTML block{" "}
+              <span className="text-muted-foreground">
+                · {lines} {lines === 1 ? "line" : "lines"}
+              </span>
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={openHtmlEditor}>
+              Edit
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Remove the HTML block"
+              onClick={() => setHtmlSource(null)}
+            >
+              Remove
+            </Button>
+          </div>
+          <Button
+            className={`w-full ${tall ? "mt-auto" : ""}`}
+            disabled={submitting}
+            onClick={advance}
+          >
+            {fixedChannelId != null ? "Add" : "Continue"}
+          </Button>
+        </div>
+      );
+    }
+
     return (
       <div className={`flex flex-col gap-3 px-4 pb-6 ${tall ? "min-h-0 flex-1" : ""}`}>
         <Textarea
@@ -319,6 +438,21 @@ export function AddBlockBody({
             />
           </label>
         )}
+
+        {canWriteHtml && !file ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-start"
+            onClick={openHtmlEditor}
+            onPointerEnter={warmHtmlEditor}
+            onFocus={warmHtmlEditor}
+          >
+            <Code className="size-3.5" aria-hidden />
+            {pastedHtml ? "Open in HTML editor" : "New HTML block"}
+          </Button>
+        ) : null}
 
         {/* Pinned to the bottom of the sheet, where the thumb is. */}
         <Button

@@ -15,6 +15,7 @@ import ExportChannelButton from "@/components/export-channel-button";
 import AdminDeleteButton from "@/components/admin-delete-button";
 import { ViewToggle } from "@/components/view-toggle";
 import CanvasButton from "@/components/canvas-button";
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { channelHref, DEFAULT_CHANNEL_QUERY, type ChannelQuery } from "@/lib/canvas/channel-query";
 import {
   clearChannelSnapshot,
@@ -229,11 +230,20 @@ export default function ChannelBoard({
     const map = new Map(initialScreenshots);
     // The deep-linked block can be past the first page, so its preview isn't in
     // initialScreenshots — seed it or the opened modal shows an empty frame.
-    if (initialBlock?.url && initialBlockScreenshot) {
-      map.set(initialBlock.url, initialBlockScreenshot);
+    const initialKey = initialBlock ? previewKey(initialBlock) : null;
+    if (initialKey && initialBlockScreenshot) {
+      map.set(initialKey, initialBlockScreenshot);
     }
     return map;
   });
+
+  const screenshotFor = useCallback(
+    (column: Column) => {
+      const key = previewKey(column);
+      return key ? screenshots.get(key) : undefined;
+    },
+    [screenshots],
+  );
 
   // Channel-wide stats, kept independent of the paged/filtered `columns` list so
   // the meta panel always reflects the whole channel.
@@ -301,6 +311,10 @@ export default function ChannelBoard({
   // instead of caching "no preview" on the very first miss. Not component
   // state: a bump doesn't need its own render.
   const screenshotRetries = useRef(new Map<string, number>());
+  // Html blocks whose source was saved in the editor, by preview key, with the
+  // server time of the save. A picture captured before then shows the old
+  // source, so the poll keeps waiting for a newer one.
+  const staleBefore = useRef(new Map<string, string>());
   // ponytail: polled with backoff + an attempt cap (no websocket/SSE); bump
   // this to re-run the hydrate effect, either off a timer or when a hidden tab
   // comes back.
@@ -442,9 +456,9 @@ export default function ChannelBoard({
   // query instead of each ColumnComponent fetching its own. Runs as pages
   // append; only URLs not already resolved are fetched.
   useEffect(() => {
-    const missing = screenshotTargets
-      .filter((c) => c.type === "url" && c.url && !screenshots.has(c.url) && !capturing.has(c.url))
-      .map((c) => c.url!);
+    const missing = previewKeys(screenshotTargets).filter(
+      (key) => !screenshots.has(key) && !capturing.has(key),
+    );
 
     if (missing.length === 0) {
       return;
@@ -462,7 +476,7 @@ export default function ChannelBoard({
 
     (async () => {
       try {
-        const fetched = new Map(await getScreenshotsForUrlsAction(missing));
+        const fetched = new Map(await getScreenshotsForUrlsAction(missing, token));
         if (cancelled) return;
 
         // Collect into a plain Map first and only call setScreenshots if
@@ -477,12 +491,15 @@ export default function ChannelBoard({
         const updates = new Map<string, ColumnScreenshot>();
         for (const url of missing) {
           const row = fetched.get(url);
-          if (row?.image_url) {
+          const savedAt = staleBefore.current.get(url);
+          const outdated = !!savedAt && !!row && (row.captured_at ?? "") < savedAt;
+          if (row?.image_url && !outdated) {
             updates.set(url, row);
             screenshotRetries.current.delete(url);
+            staleBefore.current.delete(url);
             continue;
           }
-          if (fetched.has(url)) {
+          if (fetched.has(url) && !outdated) {
             // A row exists but has no image — capture ran and failed
             // permanently. Settle now; no point polling further.
             updates.set(url, row!);
@@ -495,7 +512,10 @@ export default function ChannelBoard({
           const attempts = (screenshotRetries.current.get(url) ?? 0) + 1;
           screenshotRetries.current.set(url, attempts);
           if (attempts >= SCREENSHOT_MAX_ATTEMPTS) {
-            updates.set(url, { url, image_url: null, title: null, captured_at: null });
+            // An edited block whose new capture never landed keeps the picture
+            // it had.
+            updates.set(url, row ?? { url, image_url: null, title: null, captured_at: null });
+            staleBefore.current.delete(url);
           } else {
             pendingAttempts = Math.min(pendingAttempts ?? attempts, attempts);
           }
@@ -533,7 +553,7 @@ export default function ChannelBoard({
       stopWaiting?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pollTick only retriggers the effect; it's not read inside.
-  }, [screenshotTargets, screenshots, capturing, pollTick]);
+  }, [screenshotTargets, screenshots, capturing, pollTick, token]);
 
   // A new block is the newest and bumps the channel length; reflect that in the
   // stats without refetching the whole channel.
@@ -620,6 +640,21 @@ export default function ChannelBoard({
     setScreenshots((prev) => {
       const next = new Map(prev);
       next.delete(url);
+      return next;
+    });
+  }, []);
+
+  // An html block was saved from the editor: show its card as pending until
+  // the recapture lands.
+  const handleHtmlSaved = useCallback((column: Column, savedAt: string) => {
+    const key = previewKey(column);
+    if (!key) return;
+    staleBefore.current.set(key, savedAt);
+    screenshotRetries.current.delete(key);
+    setScreenshots((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
       return next;
     });
   }, []);
@@ -1069,7 +1104,7 @@ export default function ChannelBoard({
                         : columns.map((column, i) => (
                             <ColumnComponent
                               column={column}
-                              screenshot={column.url ? screenshots.get(column.url) : undefined}
+                              screenshot={screenshotFor(column)}
                               view={view}
                               author={handle}
                               onOpen={openBlock}
@@ -1108,7 +1143,7 @@ export default function ChannelBoard({
                   : columns.map((column, i) => (
                       <ColumnComponent
                         column={column}
-                        screenshot={column.url ? screenshots.get(column.url) : undefined}
+                        screenshot={screenshotFor(column)}
                         view={view}
                         onOpen={openBlock}
                         // The add-block tile takes the first cell when it's there,
@@ -1163,11 +1198,12 @@ export default function ChannelBoard({
         viewerId={user?.id ?? null}
         setColumns={setColumns}
         channels={channels}
-        screenshot={openColumn?.url ? screenshots.get(openColumn.url) : undefined}
+        screenshot={openColumn ? screenshotFor(openColumn) : undefined}
         onPrev={() => navigate(-1)}
         onNext={() => navigate(1)}
         hasPrev={hasPrev}
         hasNext={hasNext}
+        onHtmlSaved={handleHtmlSaved}
       />
 
       {/* Add-block modal (table view). handleBlockAdded closes it on success. */}

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import ChannelBoard from "@/components/channel-board";
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { PAGE_SIZE } from "@/lib/pagination";
 import {
   canContributeChannel,
@@ -67,10 +68,8 @@ export async function generateMetadata({
   if (blockId != null) {
     const found = await loadVisibleBlock(id, blockId);
     if (found) {
-      const preview =
-        found.column.type === "url" && found.column.url
-          ? await getScreenshot(found.column.url)
-          : null;
+      const key = previewKey(found.column);
+      const preview = key ? await getScreenshot(key) : null;
       return blockPreviewMeta({
         column: found.column,
         channel: found.channel,
@@ -95,7 +94,7 @@ export async function generateMetadata({
     imageUrl = recent.find((c) => c.image)?.image ?? null;
 
     if (!imageUrl) {
-      const urls = recent.filter((c) => c.type === "url" && c.url).map((c) => c.url!);
+      const urls = previewKeys(recent);
       const shots = await getScreenshotsForUrls(urls);
       // Walk `urls`, not the map: it keeps the channel's own order, so the
       // newest block with a captured screenshot wins rather than whichever the
@@ -177,9 +176,7 @@ export default async function ChannelPage({ params, searchParams }: ChannelPageP
     // Cached previews for the first page's URL blocks, so screenshots render at
     // first paint too. URLs without a cached row are simply absent; the board's
     // hydrate/poll effect fetches those.
-    getScreenshotsForUrls(
-      initialColumns.filter((c) => c.type === "url" && c.url).map((c) => c.url!),
-    ).then((shots) => [...shots.entries()]),
+    getScreenshotsForUrls(previewKeys(initialColumns)).then((shots) => [...shots.entries()]),
     // The logged-in user's own channels back two pickers: the block modal's
     // "Move" (owner only) and "Connect to channel" (any viewer can nest this channel
     // into one of theirs). Skip the query when signed out.
@@ -213,12 +210,12 @@ export default async function ChannelPage({ params, searchParams }: ChannelPageP
   const initialBlock = deepLinked?.column ?? null;
   // getScreenshot returns a row without its url; the board's map is keyed by
   // url and carries it on the value, so reshape rather than widen the type.
-  const deepLinkedShot =
-    initialBlock?.type === "url" && initialBlock.url ? await getScreenshot(initialBlock.url) : null;
+  const deepLinkedKey = initialBlock ? previewKey(initialBlock) : null;
+  const deepLinkedShot = deepLinkedKey ? await getScreenshot(deepLinkedKey) : null;
   const initialBlockScreenshot: ColumnScreenshot | null =
-    deepLinkedShot && initialBlock?.url
+    deepLinkedShot && deepLinkedKey
       ? {
-          url: initialBlock.url,
+          url: deepLinkedKey,
           image_url: deepLinkedShot.image_url,
           title: deepLinkedShot.title,
           captured_at: deepLinkedShot.captured_at,

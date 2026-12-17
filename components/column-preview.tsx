@@ -1,5 +1,6 @@
 import { FileText } from "lucide-react";
 
+import { previewKey } from "@/lib/block-preview";
 import type { Column } from "@/lib/colosseum/column";
 import { getScreenshot, type ColumnScreenshot } from "@/lib/colosseum/screenshot-data";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/lib/utils";
 import { Markdown } from "./markdown";
 import ScreenShotPreview from "./screenshot-preview";
+import { HtmlBlockPlaceholder } from "./html-block-placeholder";
 import TweetBlock from "./tweet-block-lazy";
 import YouTubeBlock from "./youtube-block";
 import SpotifyBlock from "./spotify-block";
@@ -142,7 +144,8 @@ export default async function ColumnPreview({
     data = screenshot;
   } else {
     try {
-      data = column.url ? await getScreenshot(column.url) : null;
+      const key = previewKey(column);
+      data = key ? await getScreenshot(key) : null;
     } catch {
       return (
         <div>
@@ -150,6 +153,18 @@ export default async function ColumnPreview({
         </div>
       );
     }
+  }
+
+  if (column.type === "html") {
+    return (
+      <ScreenShotPreview
+        image_url={data?.image_url ?? null}
+        version={data?.captured_at ?? null}
+        priority={priority}
+        alt={`Preview of ${column.title || "an HTML block"}`}
+        fallback={<HtmlBlockPlaceholder />}
+      />
+    );
   }
 
   // `data` is null when no screenshot has been cached for this URL yet.

@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { db } from "@/lib/db";
 import { channel, column, owner, savedBlock } from "@/lib/db/schema";
 
@@ -200,7 +201,7 @@ export async function listSavedBlocks(
 
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
-  const urls = page.filter((r) => r.col.type === "url" && r.col.url).map((r) => r.col.url!);
+  const urls = previewKeys(page.map((r) => r.col));
   const [columns, shots] = await Promise.all([
     withLinkedChannels(
       page.map((r) => ({ ...toColumn(r.col), created_by_handle: r.creatorHandle })),
@@ -225,7 +226,7 @@ export async function listSavedBlocks(
     channelHandle: r.channelHandle,
     creatorHandle: r.creatorHandle,
     creatorAvatarUrl: r.creatorAvatar ?? undefined,
-    screenshot: r.col.type === "url" && r.col.url ? shots.get(r.col.url) : undefined,
+    screenshot: shots.get(previewKey(r.col) ?? ""),
   }));
   return {
     items,

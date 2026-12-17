@@ -16,6 +16,9 @@ const nextConfig: NextConfig = {
     "yjs",
     "y-protocols",
     "lib0",
+    // HTML blocks' Tailwind compiler reads its own stylesheets from the
+    // package directory at runtime (lib/colosseum/html-tailwind.ts).
+    "tailwindcss-v4",
   ],
   // Share links carry their credential in the URL. Keep them out of search
   // indexes, and out of the Referer header a link holder's browser would send

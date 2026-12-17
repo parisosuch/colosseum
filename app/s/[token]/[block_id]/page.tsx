@@ -4,6 +4,7 @@ import BlockDetail from "@/components/block-detail";
 import PageHeader from "@/components/page-header";
 import { ShareProvider } from "@/components/share-context";
 import ShareUnavailable from "@/components/share-unavailable";
+import { previewKey } from "@/lib/block-preview";
 import { blockLabel, blockPreviewMeta } from "@/lib/colosseum/block-meta";
 import { getColumn } from "@/lib/colosseum/column";
 import { getScreenshot } from "@/lib/colosseum/screenshot-data";
@@ -30,7 +31,8 @@ export async function generateMetadata({ params }: ShareBlockParams): Promise<Me
   if (!share || !block) {
     return { title: "Colosseum", robots: { index: false, follow: false } };
   }
-  const preview = block.type === "url" && block.url ? await getScreenshot(block.url) : null;
+  const key = previewKey(block);
+  const preview = key ? await getScreenshot(key) : null;
   return blockPreviewMeta({
     column: block,
     channel: share.channel,

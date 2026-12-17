@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { useShare } from "@/components/share-context";
+import { previewKey } from "@/lib/block-preview";
 import { getScreenshotsForUrlsAction } from "@/lib/colosseum/actions";
 import type { Column } from "@/lib/colosseum/column";
 import type { ColumnScreenshot } from "@/lib/colosseum/screenshot-data";
@@ -25,14 +27,14 @@ export function useCanvasScreenshots(
   const [screenshots, setScreenshots] = useState<Map<string, ColumnScreenshot>>(() => new Map());
   const attempts = useRef(new Map<string, number>());
   const [tick, setTick] = useState(0);
+  const shareToken = useShare()?.token;
 
   useEffect(() => {
     const missing = [
       ...new Set(
         [...columns.values()]
-          .filter((c): c is Column => !!c && c.type === "url" && !!c.url)
-          .map((c) => c.url!)
-          .filter((u) => !screenshots.has(u)),
+          .map((c) => (c ? previewKey(c) : null))
+          .filter((key): key is string => !!key && !screenshots.has(key)),
       ),
     ];
     if (missing.length === 0) return;
@@ -43,7 +45,7 @@ export function useCanvasScreenshots(
     let stopWaiting: (() => void) | null = null;
     void (async () => {
       try {
-        const got = new Map(await getScreenshotsForUrlsAction(missing));
+        const got = new Map(await getScreenshotsForUrlsAction(missing, shareToken));
         if (cancelled) return;
         let pending: number | null = null;
         const updates = new Map<string, ColumnScreenshot>();
@@ -88,7 +90,7 @@ export function useCanvasScreenshots(
       stopWaiting?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick only re-runs the round.
-  }, [columns, screenshots, tick]);
+  }, [columns, screenshots, tick, shareToken]);
 
   return screenshots;
 }

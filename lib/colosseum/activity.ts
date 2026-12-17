@@ -3,6 +3,7 @@ import "server-only";
 import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { db } from "@/lib/db";
 import { channel, channelMember, column, owner } from "@/lib/db/schema";
 
@@ -266,7 +267,7 @@ export async function getActivityFeed(
           .limit(limit),
   ]);
 
-  const urls = blocks.filter((b) => b.col.type === "url" && b.col.url).map((b) => b.col.url!);
+  const urls = previewKeys(blocks.map((b) => b.col));
   const [blockColumns, shots] = await Promise.all([
     // Enrich channel-columns with their linked channel (title/handle/count) so
     // the feed can render and link them like the channel grid does.
@@ -294,7 +295,7 @@ export async function getActivityFeed(
       channelHandle,
       label: blockLabel(col),
       column: blockColumns[i],
-      screenshot: col.type === "url" && col.url ? shots.get(col.url) : undefined,
+      screenshot: shots.get(previewKey(col) ?? ""),
     })),
     ...channels.map((c) => ({
       kind: "channel" as const,

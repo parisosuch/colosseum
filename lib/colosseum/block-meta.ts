@@ -22,6 +22,7 @@ export function blockLabel(column: Column): string {
   if (column.type === "spotify") return "Spotify";
   if (column.type === "github") return "GitHub";
   if (column.type === "instagram") return "Instagram";
+  if (column.type === "html") return "HTML block";
   return "Column";
 }
 
@@ -31,7 +32,9 @@ export function blockLabel(column: Column): string {
 //
 // - image blocks point `image` at their uploaded media, which is public for a
 //   public channel.
-// - url blocks reuse the cached preview the block itself renders.
+// - url blocks reuse the cached preview the block itself renders, and html
+//   blocks the capture of their own page, which is public media like a url
+//   block's.
 // - youtube blocks have a thumbnail derivable from the video id.
 //
 // pdf and video blocks also fill `image`, but with the PDF or the video file
@@ -45,7 +48,7 @@ export function blockShareImage(
   if (column.type === "image" && column.image) {
     return { url: column.image };
   }
-  if (column.type === "url" && previewUrl) {
+  if ((column.type === "url" || column.type === "html") && previewUrl) {
     // Captures are stored as a fixed square; saying so lets a client lay the
     // card out before it has fetched the bytes.
     return { url: previewUrl, width: 1200, height: 1200 };
@@ -89,6 +92,9 @@ export function blockPreviewMeta(input: {
   previewUrl?: string | null;
   previewDescription?: string | null;
   shareUrl?: string;
+  // The page's own path when it isn't the block permalink, like an html block's
+  // full page.
+  path?: string;
 }): Metadata {
   const { column, channel, handle } = input;
   const label = blockLabel(column);
@@ -101,7 +107,7 @@ export function blockPreviewMeta(input: {
   const byline = `In ${channel.title}, a channel by @${handle} on Colosseum`;
   const own = column.description || (column.type === "text" ? column.text : "");
   const description = (own || input.previewDescription || byline).slice(0, 300);
-  const url = input.shareUrl ?? `/${handle}/${channel.id}/${column.id}`;
+  const url = input.shareUrl ?? input.path ?? `/${handle}/${channel.id}/${column.id}`;
   // A text or PDF block has no picture of its own, and falls back to the site
   // card rather than to nothing — see SITE_CARD for why that has to be said out
   // loud here.

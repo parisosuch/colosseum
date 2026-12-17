@@ -379,6 +379,8 @@ export const column = pgTable(
         "spotify",
         "github",
         "instagram",
+        // Markup, CSS and JS in `text`, served sandboxed by /api/html/<id>.
+        "html",
       ],
     }).notNull(),
     title: text("title"),
@@ -473,6 +475,23 @@ export const savedBlock = pgTable(
     index("saved_block_column_id_idx").on(t.column_id),
   ],
 );
+
+// The Tailwind CSS compiled from an HTML block's source, inlined when
+// /api/html/<id> serves it (lib/colosseum/html-tailwind.ts). A side table
+// rather than a column on `column`, so board and search reads that select
+// whole column rows never carry it. `source_hash` is what the row was built
+// from; when it no longer matches the block's source, serving rebuilds it.
+// `css` is null when the source uses no Tailwind or the compile failed, and
+// `error` holds the failure.
+export const htmlBlockCss = pgTable("html_block_css", {
+  column_id: bigint("column_id", { mode: "number" })
+    .primaryKey()
+    .references(() => column.id, { onDelete: "cascade" }),
+  source_hash: text("source_hash").notNull(),
+  css: text("css"),
+  error: text("error"),
+  compiled_at: timestamp("compiled_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // A comment thread pinned to a channel's canvas. It sits on an element of the
 // canvas doc (`element_id`, plus an offset from the element's x/y) or on a bare

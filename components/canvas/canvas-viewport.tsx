@@ -15,6 +15,7 @@ import {
   type Point,
   type Rect,
 } from "@/lib/canvas/camera";
+import { previewKey } from "@/lib/block-preview";
 import { setProps } from "@/lib/canvas/elements";
 import {
   HANDLE_CURSOR,
@@ -870,7 +871,7 @@ export function CanvasViewport({
               el={el}
               geom={geom}
               column={column}
-              screenshot={column?.url ? screenshots.get(column.url) : undefined}
+              screenshot={column ? screenshots.get(previewKey(column) ?? "") : undefined}
               faded={erasing.has(el.id)}
               editing={editingId === el.id}
             />

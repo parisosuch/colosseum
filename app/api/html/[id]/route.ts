@@ -17,10 +17,12 @@ import { NextRequest } from "next/server";
 import { canReadChannel, getChannel, SIGNED_OUT } from "@/lib/colosseum/channel";
 import { getColumn } from "@/lib/colosseum/column";
 import {
+  htmlBlockDocument,
   htmlBlockError,
   htmlBlockResponse,
   verifyHtmlBlockToken,
 } from "@/lib/colosseum/html-block";
+import { htmlBlockTailwindCss, injectTailwindCss } from "@/lib/colosseum/html-tailwind";
 import { logError } from "@/lib/log";
 
 export const runtime = "nodejs";
@@ -42,7 +44,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       }
     }
 
-    return htmlBlockResponse(column.text ?? "");
+    // Tailwind compiled at save time, inlined so the block never needs the
+    // CDN script. A document that already starts with a doctype passes
+    // through htmlBlockResponse unchanged.
+    const source = column.text ?? "";
+    const css = await htmlBlockTailwindCss(blockId, source);
+    return htmlBlockResponse(injectTailwindCss(htmlBlockDocument(source), css));
   } catch (e) {
     logError("html.GET", `failed to serve html block ${blockId}`, e);
     return htmlBlockError(500);

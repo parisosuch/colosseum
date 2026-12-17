@@ -6,10 +6,12 @@ import {
   attachPreview,
   authorizeBlockWrite,
   authorizeChannelRead,
+  htmlSaveErrorResponse,
   json,
 } from "@/lib/colosseum/api-auth";
 import { getChannel } from "@/lib/colosseum/channel";
 import { deleteColumn, getColumn, updateColumn, updateColumnTags } from "@/lib/colosseum/column";
+import { updateHtmlBlock } from "@/lib/colosseum/html-block";
 import { triggerScreenshotCapture } from "@/lib/colosseum/screenshot";
 import { normalizeTags } from "@/lib/tags";
 import { logError, logInfo } from "@/lib/log";
@@ -53,6 +55,9 @@ const EDITABLE_BY_TYPE: Record<string, string[]> = {
   // know that to trust it.
   pdf: ["title", "description"],
   video: ["title", "description"],
+  // The source is `html` here and in create, though it's stored in `text`. It
+  // goes through updateHtmlBlock rather than this list's plain write.
+  html: ["title", "description"],
 };
 
 // PATCH /api/v1/blocks/:id — channel owner or the block's creator. Partial
@@ -93,27 +98,50 @@ export async function PATCH(req: Request, { params }: Ctx) {
   }
   const tags = Array.isArray(body.tags) ? normalizeTags(body.tags) : null;
 
-  if (Object.keys(updates).length === 0 && tags === null) {
-    return apiError(`No editable fields provided. Allowed: ${allowed.join(", ")}, tags.`, 400);
+  const html = block.type === "html" && body.html !== undefined ? body.html : undefined;
+  if (Object.keys(updates).length === 0 && tags === null && html === undefined) {
+    const extra = block.type === "html" ? ", html" : "";
+    return apiError(
+      `No editable fields provided. Allowed: ${allowed.join(", ")}${extra}, tags.`,
+      400,
+    );
   }
 
   try {
+    // The source first: it's the write that can be refused (size, rate), and
+    // a refusal should leave the title and tags as they were.
+    let tailwindError: string | null | undefined;
+    if (html !== undefined) {
+      ({ tailwindError } = await updateHtmlBlock({
+        userId: auth.userId,
+        blockId,
+        html: html as string,
+      }));
+    }
     if (tags !== null) await updateColumnTags(blockId, tags);
-    // Nothing else to write when the request was tags-only; re-read so the
-    // response carries them.
-    const updated =
-      Object.keys(updates).length > 0
-        ? await updateColumn(blockId, updates)
-        : (await getColumn(blockId, { html: false }))!;
+    // Nothing else to write when the request was tags- or html-only; re-read
+    // so the response carries them. An html block is re-read after a write
+    // too, because a plain write returns it without its source.
+    let updated = Object.keys(updates).length > 0 ? await updateColumn(blockId, updates) : null;
+    if (!updated || block.type === "html") updated = (await getColumn(blockId, { html: false }))!;
     // A new url means a new preview to capture; skips itself if this URL is
     // already cached.
     if (block.type === "url" && typeof updates.url === "string") {
       triggerScreenshotCapture(updates.url, auth.userId);
     }
-    const written = [...Object.keys(updates), ...(tags !== null ? ["tags"] : [])];
+    const written = [
+      ...(html !== undefined ? ["html"] : []),
+      ...Object.keys(updates),
+      ...(tags !== null ? ["tags"] : []),
+    ];
     logInfo("blocks.id.PATCH", `updated block ${blockId} (${written.join(", ")})`);
-    return json({ block: await attachPreview(updated) });
+    return json({
+      block: await attachPreview(updated),
+      ...(tailwindError !== undefined ? { tailwind_error: tailwindError } : {}),
+    });
   } catch (e) {
+    const refused = htmlSaveErrorResponse(e);
+    if (refused) return refused;
     logError("blocks.id.PATCH", `failed to update block ${blockId}`, e);
     return apiError("Failed to update block.", 500);
   }

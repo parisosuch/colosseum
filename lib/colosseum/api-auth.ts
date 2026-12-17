@@ -76,6 +76,7 @@ import { getScreenshot, getScreenshotsForUrls } from "./screenshot-data";
 import { assertColumnQuota, assertInviteQuota, getAdminUser } from "./admin";
 import { notifyChannelNested } from "./nest";
 import { checkRateLimit } from "./rate-limit";
+import { HtmlBlockSaveError } from "./html-block";
 import {
   MAX_SHARE_EXPIRY_DAYS,
   type ShareLink,
@@ -113,6 +114,15 @@ export function json(data: unknown, status = 200): NextResponse {
 
 export function apiError(message: string, status: number): NextResponse {
   return NextResponse.json({ error: message }, { status });
+}
+
+// A refused HTML block save as the response the REST API sends, or null when
+// the error is something else (a DB failure) for the caller's own 500.
+export function htmlSaveErrorResponse(e: unknown): NextResponse | null {
+  if (!(e instanceof HtmlBlockSaveError)) return null;
+  const res = apiError(e.message, e.status);
+  if (e.retryAfterSec) res.headers.set("Retry-After", String(e.retryAfterSec));
+  return res;
 }
 
 // Resolve a channel's access mode from an API request body. Accepts the new

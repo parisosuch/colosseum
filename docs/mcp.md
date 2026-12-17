@@ -72,7 +72,7 @@ ownership. A group's channels count as yours on both counts.
 | `update_channel`    | `PATCH /api/v1/channels/:id`             | `id` + any of `title`/`description`/`private`.                                                  |
 | `delete_channel`    | `DELETE /api/v1/channels/:id`            | `id`. Cascades to the channel's blocks.                                                         |
 | `list_blocks`       | `GET /api/v1/channels/:id/blocks`        | `channelId`, optional `limit`.                                                                  |
-| `create_block`      | `POST /api/v1/channels/:id/blocks`       | `channelId`, `type` + the matching field, optional `tags`, `detect`.                            |
+| `create_block`      | `POST /api/v1/channels/:id/blocks`       | `channelId`, `type` + the matching field, optional `tags`, `detect`, `title` (html).            |
 | `get_block`         | `GET /api/v1/blocks/:id`                 | `id`.                                                                                           |
 | `update_block`      | `PATCH /api/v1/blocks/:id`               | `id` + editable fields for that block's type, and `tags`.                                       |
 | `delete_block`      | `DELETE /api/v1/blocks/:id`              | `id`.                                                                                           |
@@ -85,6 +85,16 @@ captures in the background, exactly as it does over REST: the tool returns
 immediately with `preview: null`, and `get_block` reports the same three states
 the REST API documents — `null` while capturing, `{ "failed": true }` after a
 permanent failure, `{ "image_url", "title" }` once it lands.
+
+`create_block` with `type: "html"` takes the page source in `html` and an
+optional `title`, which defaults to the document's `<title>`; `update_block`
+replaces an html block's source with `html`. The rules are the REST API's (see
+"HTML blocks" in [api.md](api.md)): 1 MB of source, a CDN allowlist for
+scripts, styles, fonts and `fetch()`, Tailwind v4 classes compiled on save, and
+30 saves a minute per account. Both tool descriptions spell this out, naming
+the instance's own allowlist, so an agent writes a page that renders. MCP calls
+aren't otherwise rate limited, so this limit is the only one an html save
+meets there.
 
 `create_block` also takes `pdf` and `video`, each a URL the server fetches.
 There is no way to hand bytes to a tool: a tool call is JSON, and base64

@@ -424,6 +424,7 @@ Add a block to a channel you own. One of:
 { "type": "image", "image": "https://.../public-image.png" }
 { "type": "pdf",   "pdf": "https://.../paper.pdf" }
 { "type": "video", "video": "https://.../clip.mp4" }
+{ "type": "html",  "html": "<!doctype html>...", "title": "optional" }
 ```
 
 Or post `multipart/form-data` with a `file` field to upload a local image, PDF
@@ -452,6 +453,29 @@ you'd rather not wait on the lookup.
 When a lookup fails — a deleted tweet, a rate-limited GitHub, an unreachable
 host — the block falls back to a plain link rather than failing the request.
 
+#### HTML blocks
+
+`html` is a page you write: a full document, or a fragment that gets a minimal
+`<html>` shell. It's served from `/api/html/:id` in a sandboxed frame with an
+opaque origin, so inline `<script>` and `<style>`, forms, popups and `alert()`
+work, while cookies, `localStorage` and calls back to Colosseum don't.
+
+- Scripts, stylesheets, fonts and `fetch()` load only from the instance's CDN
+  allowlist. By default that's `cdnjs.cloudflare.com`, `cdn.jsdelivr.net`,
+  `unpkg.com` and Google Fonts; hosters change it with
+  `HTML_BLOCK_ALLOWED_ORIGINS`. Images and media load from any https URL.
+- Tailwind v4 utility classes work without a `<script>` tag. They're compiled
+  on the server when the block is saved.
+- There's no `eval` or `new Function`, so libraries that compile at runtime
+  (Babel standalone) won't run.
+- The source is capped at 1 MB of UTF-8. Over that is a `422`.
+- `title` defaults to the document's `<title>`.
+- Saves (create and source updates together) are limited to 30 a minute per
+  account, on top of the API's own limit. Over that is a `429` with
+  `Retry-After`.
+
+The block comes back with the source in `text`.
+
 → `201 { "block": { ..., "preview": null } }`
 
 > A url block's preview screenshot captures in the background — the create call
@@ -476,7 +500,9 @@ Fetch a block (visible if its channel is public or owned).
 Update a block in a channel you own. Editable fields by type: `title`,
 `description`, plus `text` / `url` / `image` for that block's type, and `tags`
 on any type. A `pdf` or `video` block takes `title`, `description` and `tags`
-only — the stored file isn't replaceable in place, a new one is a new block. → `{ "block": { ... } }`
+only — the stored file isn't replaceable in place, a new one is a new block.
+An `html` block takes `html` to replace its source, with the same cap and limit
+as creating one; it doesn't take `text`. → `{ "block": { ... } }`
 
 `tags` replaces the whole list rather than adding to it, so send the tags you
 want to keep; `[]` clears them.

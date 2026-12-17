@@ -2,8 +2,26 @@ import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { HTML_BLOCK_SANDBOX } from "@/lib/html-block";
+import { HTML_BLOCK_SANDBOX, htmlSourceTooLarge } from "@/lib/html-block";
 import { logInfo } from "@/lib/log";
+import { assertColumnQuota } from "./admin";
+import {
+  canContributeChannel,
+  canManageChannel,
+  canReadChannel,
+  getChannel,
+  resolveChannelViewer,
+  viewerScope,
+} from "./channel";
+import {
+  type Column,
+  HtmlBlockTooLargeError,
+  getColumn,
+  updateColumn,
+  uploadHtmlColumn,
+} from "./column";
+import { compileHtmlBlockCss } from "./html-tailwind";
+import { createRateLimiter, type RateLimitConfig } from "./rate-limit";
 
 // These settings are read on every request; say what's wrong with one once per
 // process rather than once per block view.
@@ -176,4 +194,166 @@ export function htmlBlockOrigin(value: string | undefined = process.env.HTML_BLO
 
 export function htmlBlockSrc(blockId: number, now: number = Date.now()): string {
   return `${htmlBlockOrigin()}/api/html/${blockId}?t=${signHtmlBlock(blockId, now)}`;
+}
+
+// --- Saving ----------------------------------------------------------------
+
+// What a save hands back: the block, and the Tailwind compile error when its
+// classes didn't compile. A compile error never fails the save. The source is
+// stored and served either way, so the caller shows the error as a warning.
+export type HtmlBlockSaved = { block: Column; tailwindError: string | null };
+
+// Every step that follows a write of the source, on create and update alike:
+// compile its Tailwind, then recapture its card picture in the background.
+// The capture is imported lazily so puppeteer stays out of this module's graph,
+// which the /api/html route loads.
+async function afterHtmlSave(block: Column, html: string): Promise<HtmlBlockSaved> {
+  const tailwindError = await compileHtmlBlockCss(block.id, html);
+  void import("./screenshot").then((m) => m.triggerHtmlBlockCapture(block.id, block.created_by));
+  return { block, tailwindError };
+}
+
+// The one save path for an HTML block's source. The add-block flow, the REST
+// API and MCP all create and replace a block's source through these two
+// functions, so the size cap, the permission checks, the block quota and the
+// rate limit hold however the source arrives. Steps that have to follow every
+// save (compiling Tailwind, capturing a screenshot) hook in here as well.
+
+// Why a save was refused. `status` is the HTTP status the REST API answers
+// with, matching what the other block types return for the same failure:
+// 400 bad input, 403 no permission or over quota, 404 a block or channel the
+// caller can't see, 422 a source over the size cap, 429 too many saves.
+export class HtmlBlockSaveError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 422 | 429,
+    message: string,
+    readonly retryAfterSec?: number,
+  ) {
+    super(message);
+    this.name = "HtmlBlockSaveError";
+  }
+}
+
+// Saves per person per window, across create and update and every way in.
+// Each save can write a megabyte, and the web app's server actions have no
+// other limiter, so this is the one that holds for all of them. Generous
+// enough for an agent revising a page, or an editor saving as someone types.
+export const HTML_BLOCK_SAVE_LIMIT: RateLimitConfig = { limit: 30, windowMs: 60_000 };
+
+const saves = createRateLimiter(() => HTML_BLOCK_SAVE_LIMIT);
+
+export function checkHtmlSaveRate(userId: string, now: number = Date.now()): void {
+  const result = saves.check(userId, now);
+  if (!result.ok) {
+    throw new HtmlBlockSaveError(
+      429,
+      "You're saving HTML blocks too quickly. Try again in a minute.",
+      result.retryAfterSec,
+    );
+  }
+}
+
+function checkSource(html: unknown): string {
+  if (typeof html !== "string" || !html.trim()) {
+    throw new HtmlBlockSaveError(400, "`html` is required for an html block.");
+  }
+  if (htmlSourceTooLarge(html)) {
+    throw new HtmlBlockSaveError(422, new HtmlBlockTooLargeError().message);
+  }
+  return html;
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+// The document's own <title>, as a default block title when none is given.
+export function htmlTitle(html: string): string | null {
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html.slice(0, 64 * 1024));
+  if (!match) return null;
+  const text = match[1]
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref: string) => {
+      if (ref[0] !== "#") return ENTITIES[ref.toLowerCase()] ?? whole;
+      const code =
+        ref[1] === "x" || ref[1] === "X" ? parseInt(ref.slice(2), 16) : Number(ref.slice(1));
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+  return text ? text.slice(0, 200) : null;
+}
+
+// Create an HTML block in a channel. `title` defaults to the document's
+// <title>. The caller must be able to add to the channel (open, or owner or
+// member otherwise) and be under their block quota.
+export async function createHtmlBlock(input: {
+  userId: string;
+  channelId: number;
+  html: string;
+  title?: string;
+}): Promise<HtmlBlockSaved> {
+  const html = checkSource(input.html);
+  checkHtmlSaveRate(input.userId);
+
+  const channel = await getChannel(input.channelId);
+  const viewer = channel ? await resolveChannelViewer(channel, input.userId) : null;
+  if (!channel || !viewer || !canReadChannel(channel, viewer)) {
+    throw new HtmlBlockSaveError(404, "Not found.");
+  }
+  if (!canContributeChannel(channel, viewer)) {
+    throw new HtmlBlockSaveError(403, "You do not have permission to add to this channel.");
+  }
+  try {
+    await assertColumnQuota(input.userId);
+  } catch (e) {
+    throw new HtmlBlockSaveError(403, e instanceof Error ? e.message : "Block limit reached.");
+  }
+
+  const block = await uploadHtmlColumn({
+    created_by: input.userId,
+    channel_id: input.channelId,
+    html,
+    title: input.title?.trim() || htmlTitle(html) || undefined,
+  });
+  return afterHtmlSave(block, html);
+}
+
+// Replace an HTML block's source. The caller must be able to read the block's
+// channel and be its owner or the block's creator, the same rule as any other
+// block edit. Title, description and tags are edited the way they are on any
+// block.
+export async function updateHtmlBlock(input: {
+  userId: string;
+  blockId: number;
+  html: string;
+}): Promise<HtmlBlockSaved> {
+  const html = checkSource(input.html);
+  checkHtmlSaveRate(input.userId);
+
+  const existing = await getColumn(input.blockId, { html: false });
+  const channel = existing ? await getChannel(existing.channel_id) : null;
+  if (
+    !existing ||
+    !channel ||
+    !canReadChannel(channel, await resolveChannelViewer(channel, input.userId))
+  ) {
+    throw new HtmlBlockSaveError(404, "Not found.");
+  }
+  if (
+    !canManageChannel(channel, await viewerScope(input.userId)) &&
+    existing.created_by !== input.userId
+  ) {
+    throw new HtmlBlockSaveError(403, "You do not have permission to modify this block.");
+  }
+  if (existing.type !== "html") {
+    throw new HtmlBlockSaveError(400, "That block isn't an html block.");
+  }
+
+  const block = await updateColumn(input.blockId, { text: html });
+  return afterHtmlSave(block, html);
 }

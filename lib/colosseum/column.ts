@@ -877,12 +877,13 @@ export async function uploadHtmlColumn(input: {
     channel_id: input.channel_id,
     created_by: input.created_by,
   });
-  htmlSourceSaved(row);
   return toColumn(row);
 }
 
-// Every save of an html block's source recaptures its card picture, in the
-// background. Imported lazily so puppeteer stays out of this module's graph.
+// Recapture an html block's card picture, in the background, after a write
+// that bypasses the save path in html-block.ts (a copy, a raw text edit). The
+// save path captures on its own. Imported lazily so puppeteer stays out of
+// this module's graph.
 function htmlSourceSaved(row: Pick<ColumnRow, "id" | "type" | "created_by">): void {
   if (row.type !== "html") return;
   void import("./screenshot").then((m) => m.triggerHtmlBlockCapture(row.id, row.created_by));
@@ -1067,7 +1068,6 @@ export async function updateColumn(
   if (!row) {
     throw new Error("Block not found.");
   }
-  if (fields.text !== undefined) htmlSourceSaved(row);
   return toColumn(row);
 }
 

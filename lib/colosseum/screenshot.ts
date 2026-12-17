@@ -360,27 +360,29 @@ export function triggerHtmlBlockCapture(blockId: number, ownerId: string): void 
   }
   htmlCaptures.add(blockId);
 
-  void (async () => {
-    const startedAt = Date.now();
+  void captureHtmlBlockNow(blockId, ownerId).finally(() => {
+    htmlCaptures.delete(blockId);
+    if (htmlRecaptures.delete(blockId)) triggerHtmlBlockCapture(blockId, ownerId);
+  });
+}
+
+// One capture of an html block's card picture, awaited. Never throws: a
+// failure is logged and recorded as described above. The seed calls this
+// directly, since a script that exits can't leave a capture running.
+export async function captureHtmlBlockNow(blockId: number, ownerId: string): Promise<void> {
+  const startedAt = Date.now();
+  try {
+    await withCaptureSlot(() => captureHtmlBlock(blockId, ownerId));
+    logInfo("screenshot.capture", `captured html block ${blockId} in ${Date.now() - startedAt}ms`);
+  } catch (e) {
+    logError("screenshot.capture", `html block ${blockId} failed`, e);
+    const key = htmlPreviewKey(blockId);
     try {
-      await withCaptureSlot(() => captureHtmlBlock(blockId, ownerId));
-      logInfo(
-        "screenshot.capture",
-        `captured html block ${blockId} in ${Date.now() - startedAt}ms`,
-      );
-    } catch (e) {
-      logError("screenshot.capture", `html block ${blockId} failed`, e);
-      const key = htmlPreviewKey(blockId);
-      try {
-        if (!(await getScreenshot(key))?.image_url) {
-          await upsertScreenshot({ url: key, image_url: null, title: "", description: "" });
-        }
-      } catch (upsertError) {
-        logError("screenshot.capture", `failed to record failure for ${key}`, upsertError);
+      if (!(await getScreenshot(key))?.image_url) {
+        await upsertScreenshot({ url: key, image_url: null, title: "", description: "" });
       }
-    } finally {
-      htmlCaptures.delete(blockId);
-      if (htmlRecaptures.delete(blockId)) triggerHtmlBlockCapture(blockId, ownerId);
+    } catch (upsertError) {
+      logError("screenshot.capture", `failed to record failure for ${key}`, upsertError);
     }
-  })();
+  }
 }

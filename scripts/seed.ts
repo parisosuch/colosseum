@@ -515,10 +515,7 @@ export async function seed(): Promise<void> {
   ]);
 
   // HTML blocks. Inserted directly, so they skip the save path: the Tailwind
-  // CSS compiles on first view, and nothing captures a card picture. Each gets
-  // the empty screenshot row a failed capture leaves, so the board shows the
-  // placeholder at once instead of polling for a picture that never comes.
-  // Saving one in the editor captures a real picture.
+  // CSS compiles on first view, and the card pictures are captured below.
   const [aliceHtml] = await db
     .insert(channel)
     .values({
@@ -557,17 +554,24 @@ export async function seed(): Promise<void> {
       },
     ])
     .returning({ id: column.id });
-  await db
-    .insert(screenshot)
-    .values(
-      htmlBlocks.map((b) => ({
-        url: htmlPreviewKey(b.id),
-        image_url: null,
-        title: "",
-        description: "",
-      })),
-    )
-    .onConflictDoNothing();
+  if (process.env.NODE_ENV === "test") {
+    // No Chromium in the test suite: the empty row a failed capture leaves, so
+    // nothing polls for a picture.
+    await db
+      .insert(screenshot)
+      .values(
+        htmlBlocks.map((b) => ({
+          url: htmlPreviewKey(b.id),
+          image_url: null,
+          title: "",
+          description: "",
+        })),
+      )
+      .onConflictDoNothing();
+  } else {
+    const { captureHtmlBlockNow } = await import("@/lib/colosseum/screenshot");
+    for (const b of htmlBlocks) await captureHtmlBlockNow(b.id, USERS.alice.id);
+  }
 
   // -------------------------------------------------------------------------
   // Bulk world: many channels across all access modes, each with members,

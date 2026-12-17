@@ -24,6 +24,7 @@ import YouTubeChannelBlock from "./youtube-channel-block";
 import GitHubBlock from "./github-block";
 import InstagramBlock from "./instagram-block";
 import LinkPreviewEmpty from "./link-preview-empty";
+import { HtmlBlockLive } from "./html-block-live";
 import {
   cn,
   screenshotSrc,
@@ -33,6 +34,7 @@ import {
   tweetIdFromUrl,
   youtubeIdFromUrl,
 } from "@/lib/utils";
+import { artifactPath } from "@/lib/artifact-route";
 import type { Column } from "@/lib/colosseum/column";
 import type { ColumnScreenshot } from "@/lib/colosseum/screenshot-data";
 import {
@@ -666,6 +668,12 @@ function BlockModalBody({
               image={column.image}
             />
           </div>
+        ) : column.type === "html" ? (
+          <HtmlBlockLive
+            blockId={column.id}
+            title={column.title || "HTML page"}
+            fullPageHref={artifactPath(share?.base ?? `/${handle}/${column.channel_id}`, column.id)}
+          />
         ) : column.type === "channel" ? (
           <Link
             href={`/${column.linked_channel?.handle}/${column.linked_channel_id}`}

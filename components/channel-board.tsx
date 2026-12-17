@@ -15,6 +15,7 @@ import ExportChannelButton from "@/components/export-channel-button";
 import AdminDeleteButton from "@/components/admin-delete-button";
 import { ViewToggle } from "@/components/view-toggle";
 import CanvasButton from "@/components/canvas-button";
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { channelHref, DEFAULT_CHANNEL_QUERY, type ChannelQuery } from "@/lib/canvas/channel-query";
 import {
   clearChannelSnapshot,
@@ -229,11 +230,20 @@ export default function ChannelBoard({
     const map = new Map(initialScreenshots);
     // The deep-linked block can be past the first page, so its preview isn't in
     // initialScreenshots — seed it or the opened modal shows an empty frame.
-    if (initialBlock?.url && initialBlockScreenshot) {
-      map.set(initialBlock.url, initialBlockScreenshot);
+    const initialKey = initialBlock ? previewKey(initialBlock) : null;
+    if (initialKey && initialBlockScreenshot) {
+      map.set(initialKey, initialBlockScreenshot);
     }
     return map;
   });
+
+  const screenshotFor = useCallback(
+    (column: Column) => {
+      const key = previewKey(column);
+      return key ? screenshots.get(key) : undefined;
+    },
+    [screenshots],
+  );
 
   // Channel-wide stats, kept independent of the paged/filtered `columns` list so
   // the meta panel always reflects the whole channel.
@@ -442,9 +452,9 @@ export default function ChannelBoard({
   // query instead of each ColumnComponent fetching its own. Runs as pages
   // append; only URLs not already resolved are fetched.
   useEffect(() => {
-    const missing = screenshotTargets
-      .filter((c) => c.type === "url" && c.url && !screenshots.has(c.url) && !capturing.has(c.url))
-      .map((c) => c.url!);
+    const missing = previewKeys(screenshotTargets).filter(
+      (key) => !screenshots.has(key) && !capturing.has(key),
+    );
 
     if (missing.length === 0) {
       return;
@@ -462,7 +472,7 @@ export default function ChannelBoard({
 
     (async () => {
       try {
-        const fetched = new Map(await getScreenshotsForUrlsAction(missing));
+        const fetched = new Map(await getScreenshotsForUrlsAction(missing, token));
         if (cancelled) return;
 
         // Collect into a plain Map first and only call setScreenshots if
@@ -533,7 +543,7 @@ export default function ChannelBoard({
       stopWaiting?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pollTick only retriggers the effect; it's not read inside.
-  }, [screenshotTargets, screenshots, capturing, pollTick]);
+  }, [screenshotTargets, screenshots, capturing, pollTick, token]);
 
   // A new block is the newest and bumps the channel length; reflect that in the
   // stats without refetching the whole channel.
@@ -1069,7 +1079,7 @@ export default function ChannelBoard({
                         : columns.map((column, i) => (
                             <ColumnComponent
                               column={column}
-                              screenshot={column.url ? screenshots.get(column.url) : undefined}
+                              screenshot={screenshotFor(column)}
                               view={view}
                               author={handle}
                               onOpen={openBlock}
@@ -1108,7 +1118,7 @@ export default function ChannelBoard({
                   : columns.map((column, i) => (
                       <ColumnComponent
                         column={column}
-                        screenshot={column.url ? screenshots.get(column.url) : undefined}
+                        screenshot={screenshotFor(column)}
                         view={view}
                         onOpen={openBlock}
                         // The add-block tile takes the first cell when it's there,
@@ -1163,7 +1173,7 @@ export default function ChannelBoard({
         viewerId={user?.id ?? null}
         setColumns={setColumns}
         channels={channels}
-        screenshot={openColumn?.url ? screenshots.get(openColumn.url) : undefined}
+        screenshot={openColumn ? screenshotFor(openColumn) : undefined}
         onPrev={() => navigate(-1)}
         onNext={() => navigate(1)}
         hasPrev={hasPrev}

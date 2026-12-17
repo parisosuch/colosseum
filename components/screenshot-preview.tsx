@@ -1,7 +1,7 @@
 "use client";
 
 import { GlobeIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { screenshotSrc } from "@/lib/utils";
 
@@ -11,6 +11,8 @@ export default function ScreenShotPreview({
   url,
   priority = false,
   compact = false,
+  alt = "Screenshot of website.",
+  fallback,
 }: {
   image_url: string | null;
   // Cache-busting token (the screenshot's captured_at) — see screenshotSrc.
@@ -25,6 +27,10 @@ export default function ScreenShotPreview({
   // A small tile (the canvas sidebar's 124px cards): the fallback shows the
   // host on one line instead of the whole URL wrapping mid-word.
   compact?: boolean;
+  alt?: string;
+  // What to show when there's no picture, in place of the URL treatment. An
+  // html block has no address to name.
+  fallback?: ReactNode;
 }) {
   const src = screenshotSrc(image_url, version);
 
@@ -39,12 +45,14 @@ export default function ScreenShotPreview({
       {src && !errored ? (
         <img
           src={src}
-          alt={`Screenshot of website.`}
+          alt={alt}
           onError={() => setErrored(true)}
           loading={priority ? "eager" : "lazy"}
           decoding="async"
           className="w-full h-full object-top object-cover rounded-lg"
         />
+      ) : fallback ? (
+        fallback
       ) : url && compact ? (
         <div className="flex w-full min-w-0 flex-col items-center gap-1.5 px-2 text-center">
           <GlobeIcon className="size-5 text-muted-foreground" />

@@ -4,6 +4,7 @@ import BlockDetail from "@/components/block-detail";
 import ChannelBoard from "@/components/channel-board";
 import { ShareProvider } from "@/components/share-context";
 import ShareUnavailable from "@/components/share-unavailable";
+import { previewKey, previewKeys } from "@/lib/block-preview";
 import { channelCanvasHasElements } from "@/lib/colosseum/canvas-blocks";
 import { blockLabel, blockPreviewMeta } from "@/lib/colosseum/block-meta";
 import { channelPreviewMeta } from "@/lib/colosseum/channel-meta";
@@ -60,7 +61,8 @@ export async function generateMetadata({
   const block = share.block ?? (await deepLinkedBlock(share, (await searchParams).block)) ?? null;
   if (block) {
     const shown = shareColumn(block, token);
-    const preview = shown.type === "url" && shown.url ? await getScreenshot(shown.url) : null;
+    const key = previewKey(shown);
+    const preview = key ? await getScreenshot(key) : null;
     return blockPreviewMeta({
       column: shown,
       channel: share.channel,
@@ -119,20 +121,16 @@ export default async function SharePage({ params, searchParams }: SharePageParam
   ]);
   const { initialColumns } = board;
   const initialScreenshots = [
-    ...(
-      await getScreenshotsForUrls(
-        initialColumns.filter((c) => c.type === "url" && c.url).map((c) => c.url!),
-      )
-    ).entries(),
+    ...(await getScreenshotsForUrls(previewKeys(initialColumns))).entries(),
   ];
 
   const initialBlock = await deepLinkedBlock(share, sp.block);
-  const shot =
-    initialBlock?.type === "url" && initialBlock.url ? await getScreenshot(initialBlock.url) : null;
+  const initialKey = initialBlock ? previewKey(initialBlock) : null;
+  const shot = initialKey ? await getScreenshot(initialKey) : null;
   const initialBlockScreenshot: ColumnScreenshot | null =
-    shot && initialBlock?.url
+    shot && initialKey
       ? {
-          url: initialBlock.url,
+          url: initialKey,
           image_url: shot.image_url,
           title: shot.title,
           captured_at: shot.captured_at,

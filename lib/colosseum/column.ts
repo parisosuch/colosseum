@@ -26,6 +26,7 @@ import { createMedia, deleteMediaByUrl, getMedia, mediaIdFromUrl } from "./blob"
 import { deleteTweetIfUnreferenced } from "./tweet";
 import { SIGNED_OUT, viewerOwnerIds, type ViewerScope } from "./viewer";
 import { tweetIdFromUrl } from "@/lib/utils";
+import { htmlPreviewKey } from "@/lib/block-preview";
 import { HTML_BLOCK_MAX_BYTES, htmlSourceTooLarge } from "@/lib/html-block";
 
 export type Column = {
@@ -85,6 +86,13 @@ export type ColumnRender = {
   // is known never to be rendered — the channel export and the REST/MCP reads,
   // which hand back the markdown source — since the render is pure CPU there
   // and doubles a text block's payload on the way out.
+  //
+  // The same switch decides whether an `html` block carries its source in
+  // `text`. A viewer never needs it: cards draw the captured screenshot and
+  // every live view loads the source from /api/html/<id> in a sandboxed frame.
+  // So the default leaves it out, which keeps up to 1 MB per block out of
+  // board and list payloads, and the source-returning reads (`html: false`)
+  // keep it.
   html?: boolean;
 };
 
@@ -100,7 +108,7 @@ export function toColumn(row: ColumnRow, render: ColumnRender = {}): Column {
     title: row.title ?? undefined,
     description: row.description ?? undefined,
     url: row.url ?? undefined,
-    text: row.text ?? undefined,
+    text: row.type === "html" && render.html !== false ? undefined : (row.text ?? undefined),
     html:
       render.html !== false && row.type === "text" && row.text
         ? renderMarkdown(row.text)
@@ -869,7 +877,15 @@ export async function uploadHtmlColumn(input: {
     channel_id: input.channel_id,
     created_by: input.created_by,
   });
+  htmlSourceSaved(row);
   return toColumn(row);
+}
+
+// Every save of an html block's source recaptures its card picture, in the
+// background. Imported lazily so puppeteer stays out of this module's graph.
+function htmlSourceSaved(row: Pick<ColumnRow, "id" | "type" | "created_by">): void {
+  if (row.type !== "html") return;
+  void import("./screenshot").then((m) => m.triggerHtmlBlockCapture(row.id, row.created_by));
 }
 
 // The size cap for HTML sources, applied by every write that can change a
@@ -962,19 +978,32 @@ export async function copyColumn(input: {
   image: string | null;
 }): Promise<Column> {
   const { source } = input;
+  // A viewer-side read leaves an html block's source out (see ColumnRender), so
+  // the copy takes it from the row rather than trusting `source.text`.
+  const text = source.type === "html" ? await columnText(source.id) : source.text;
   const row = await insertColumn({
     type: source.type,
     title: source.title,
     description: source.description,
     url: source.url,
-    text: source.text,
+    text,
     image: input.image,
     linked_channel_id: source.linked_channel_id,
     tags: source.tags,
     channel_id: input.channel_id,
     created_by: input.created_by,
   });
+  htmlSourceSaved(row);
   return toColumn(row);
+}
+
+async function columnText(column_id: number): Promise<string | null> {
+  const [row] = await db
+    .select({ text: column.text })
+    .from(column)
+    .where(eq(column.id, column_id))
+    .limit(1);
+  return row?.text ?? null;
 }
 
 // Copy a block into another channel, minting the copy its own media reference
@@ -1038,6 +1067,7 @@ export async function updateColumn(
   if (!row) {
     throw new Error("Block not found.");
   }
+  if (fields.text !== undefined) htmlSourceSaved(row);
   return toColumn(row);
 }
 
@@ -1061,6 +1091,10 @@ export async function deleteColumn(column_id: number): Promise<void> {
   if (row.type === "url" && row.url) {
     await deleteScreenshotIfUnreferenced(row.url);
   }
+  // An html block's picture belongs to that block alone.
+  if (row.type === "html") {
+    await deleteScreenshotRow(htmlPreviewKey(column_id));
+  }
   // Same story for a tweet block's shared snapshot + self-hosted media.
   if (row.type === "tweet" && row.url) {
     const id = tweetIdFromUrl(row.url);
@@ -1079,9 +1113,13 @@ export async function deleteScreenshotIfUnreferenced(url: string): Promise<void>
     .where(eq(column.url, url))
     .limit(1);
   if (stillReferenced) return;
+  await deleteScreenshotRow(url);
+}
+
+async function deleteScreenshotRow(key: string): Promise<void> {
   const [dropped] = await db
     .delete(screenshot)
-    .where(eq(screenshot.url, url))
+    .where(eq(screenshot.url, key))
     .returning({ image_url: screenshot.image_url });
   if (dropped?.image_url) {
     await deleteMediaByUrl(dropped.image_url);
@@ -1123,5 +1161,6 @@ export async function getChannelColumnCounts(channelIds: number[]): Promise<Map<
 export async function updateColumnText(column_id: number, text: string): Promise<Column | null> {
   await assertTextFits(column_id, text);
   const [row] = await db.update(column).set({ text }).where(eq(column.id, column_id)).returning();
+  if (row) htmlSourceSaved(row);
   return row ? toColumn(row) : null;
 }

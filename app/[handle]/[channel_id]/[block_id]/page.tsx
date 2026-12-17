@@ -2,6 +2,7 @@ import { Metadata } from "next";
 
 import BlockDetail from "@/components/block-detail";
 import PageHeader from "@/components/page-header";
+import { previewKey } from "@/lib/block-preview";
 import { blockLabel, blockPreviewMeta } from "@/lib/colosseum/block-meta";
 import { loadVisibleBlock } from "@/lib/colosseum/block-access";
 import { canManageChannel, viewerScope } from "@/lib/colosseum/channel";
@@ -18,10 +19,10 @@ export async function generateMetadata({ params }: BlockPageParams): Promise<Met
   if (!found) {
     return { title: "Column not found · Colosseum" };
   }
-  // A URL block's card reuses the preview the block itself renders, along with
-  // the page description captured beside it.
-  const preview =
-    found.column.type === "url" && found.column.url ? await getScreenshot(found.column.url) : null;
+  // A URL or html block's card reuses the preview the block itself renders,
+  // along with the page description captured beside it.
+  const key = previewKey(found.column);
+  const preview = key ? await getScreenshot(key) : null;
   return blockPreviewMeta({
     column: found.column,
     channel: found.channel,

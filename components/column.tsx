@@ -25,6 +25,7 @@ import GitHubBlock from "./github-block";
 import InstagramBlock from "./instagram-block";
 import VideoPoster from "./video-poster";
 import { GradientSpin } from "./gradient-spin";
+import { HtmlBlockPlaceholder } from "./html-block-placeholder";
 import type { ColumnScreenshot } from "@/lib/colosseum/screenshot-data";
 
 // Column template shared by the table header (rendered by the channel board)
@@ -125,8 +126,9 @@ export function BlockMedia({
   const imageURL = screenshot?.image_url ?? null;
   // cache-busting token for the shared storage object (bumped on refresh)
   const screenshotVersion = screenshot?.captured_at ?? null;
-  // A URL column is still loading until the parent resolves its screenshot.
-  const loading = column.type === "url" && screenshot === undefined;
+  // A URL or html column is still loading until the parent resolves its
+  // screenshot, which for a fresh block is until its capture lands.
+  const loading = (column.type === "url" || column.type === "html") && screenshot === undefined;
 
   return column.type === "channel" ? (
     <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center">
@@ -196,6 +198,14 @@ export function BlockMedia({
     <div className="w-full h-full flex items-center justify-center">
       <GradientSpin />
     </div>
+  ) : column.type === "html" ? (
+    <ScreenShotPreview
+      image_url={imageURL}
+      version={screenshotVersion}
+      priority={priority}
+      alt={`Preview of ${column.title || "an HTML page"}`}
+      fallback={<HtmlBlockPlaceholder />}
+    />
   ) : (
     <ScreenShotPreview
       image_url={imageURL}
@@ -357,7 +367,13 @@ const ColumnComponent = memo(function ColumnComponent({
           : column.type === "channel"
             ? (column.linked_channel?.title ?? "Channel")
             : column.title ||
-              (column.type === "pdf" ? "PDF" : column.type === "video" ? "Video" : "Image");
+              (column.type === "pdf"
+                ? "PDF"
+                : column.type === "video"
+                  ? "Video"
+                  : column.type === "html"
+                    ? "HTML page"
+                    : "Image");
     const title = column.title || urlTitle || "";
 
     const rowClass = `group relative w-full border-b px-2 py-2 text-left hover:bg-muted/50 ${LIST_GRID} ${activeClass}`;

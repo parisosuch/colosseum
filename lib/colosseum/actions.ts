@@ -777,8 +777,8 @@ export async function uploadTextColumnAction(input: {
 }
 
 // An HTML block from a pasted document or a dropped/picked .html file. The
-// save path checks the size cap, the channel, the block quota and the rate
-// limit itself, the same as the REST API and MCP.
+// save path checks the size cap, the channel and the block quota itself, the
+// same as the REST API and MCP.
 export async function uploadHtmlColumnAction(input: {
   channelId: number;
   html: string;
@@ -883,8 +883,8 @@ export async function updateColumnDescriptionAction(
 export async function updateColumnTextAction(columnId: number, text: string): Promise<string> {
   const userId = await requireUserId();
   const column = await requireWritableBlock(columnId, userId);
-  // An HTML block's source goes through its own save path, which holds the
-  // rate limit and the post-save steps. There's no markdown to render back.
+  // An HTML block's source goes through its own save path, which runs the
+  // post-save steps. There's no markdown to render back.
   if (column.type === "html") {
     await updateHtmlBlock({ userId, blockId: columnId, html: text });
     return "";

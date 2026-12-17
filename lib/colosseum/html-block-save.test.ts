@@ -12,14 +12,7 @@ import { getColumn, uploadTextColumn } from "./column";
 import { db } from "@/lib/db";
 import { htmlBlockCss } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import {
-  HTML_BLOCK_SAVE_LIMIT,
-  HtmlBlockSaveError,
-  checkHtmlSaveRate,
-  createHtmlBlock,
-  htmlTitle,
-  updateHtmlBlock,
-} from "./html-block";
+import { HtmlBlockSaveError, createHtmlBlock, htmlTitle, updateHtmlBlock } from "./html-block";
 
 const PAGE = `<!doctype html>
 <html><head><title>Tide &amp; Time</title></head>
@@ -461,39 +454,25 @@ test("MCP: create_block and update_block take html", async () => {
   }
 });
 
-// --- rate limit (last: it leaves bob's window spent) -----------------------
-
-test("saves are rate limited per person on every path", async () => {
-  const { limit, windowMs } = HTML_BLOCK_SAVE_LIMIT;
-  const who = `html-rate-${Date.now()}`;
-  const now = 5_000_000;
-  for (let i = 0; i < limit; i++) checkHtmlSaveRate(who, now);
-  expect(() => checkHtmlSaveRate(who, now)).toThrow(HtmlBlockSaveError);
-  expect(() => checkHtmlSaveRate(`${who}-other`, now)).not.toThrow();
-  expect(() => checkHtmlSaveRate(who, now + windowMs)).not.toThrow();
-
-  // Spend bob's real window, then every way in refuses.
-  for (let i = 0; i < limit; i++) {
-    try {
-      checkHtmlSaveRate(USERS.bob.id);
-    } catch {
-      break;
-    }
+test("MCP: create_block holds the block quota for every type", async () => {
+  const { used } = await getColumnQuota(USERS.bob.id);
+  await setUserLimits(USERS.bob.id, { invite_limit: null, column_limit: used });
+  try {
+    const over = await mcpCall(bobToken, "create_block", {
+      channelId: aliceOpen.id,
+      type: "text",
+      text: "one too many",
+    });
+    expect(over.isError).toBe(true);
+    expect(over.text).toBe(`You've reached your limit of ${used} columns.`);
+    expect((await getColumnQuota(USERS.bob.id)).used).toBe(used);
+  } finally {
+    await setUserLimits(USERS.bob.id, { invite_limit: null, column_limit: null });
   }
-  const direct = await refusal(
-    createHtmlBlock({ userId: USERS.bob.id, channelId: aliceOpen.id, html: PAGE }),
-  );
-  expect(direct.status).toBe(429);
-
-  const rest = await restCreate(bobToken, aliceOpen.id, { type: "html", html: PAGE });
-  expect(rest.status).toBe(429);
-  expect(Number(rest.headers.get("Retry-After"))).toBeGreaterThan(0);
-
-  const mcp = await mcpCall(bobToken, "create_block", {
+  const ok = await mcpCall(bobToken, "create_block", {
     channelId: aliceOpen.id,
-    type: "html",
-    html: PAGE,
+    type: "text",
+    text: "under the limit",
   });
-  expect(mcp.isError).toBe(true);
-  expect(mcp.text).toContain("too quickly");
+  expect(ok.isError).toBeFalsy();
 });

@@ -63,6 +63,7 @@ import {
 } from "@/lib/colosseum/channel";
 import { getOwnerByHandle, resolveCreateOwner } from "@/lib/colosseum/owner";
 import {
+  assertColumnQuota,
   getAppSettings,
   getColumnQuota,
   getInviteQuota,
@@ -1373,6 +1374,9 @@ const handler = createMcpHandler(
           { userId },
         ) => {
           const channel = await requireChannel(userId, args.channelId, "contribute");
+          // The same per-user block quota the web app and REST enforce, for
+          // every type, with the same message.
+          await assertColumnQuota(userId);
           const base = { created_by: userId, channel_id: args.channelId };
 
           // The three creates funnel into one variable so tags are applied once
@@ -1381,8 +1385,8 @@ const handler = createMcpHandler(
           // Set for an html block: the Tailwind compile error, or null.
           let tailwindError: string | null | undefined;
           if (args.type === "html") {
-            // The save path checks the size cap, the channel, the block quota
-            // and the rate limit, and throws the message to report.
+            // The save path checks the size cap, the channel and the block
+            // quota, and throws the message to report.
             ({ block: created, tailwindError } = await createHtmlBlock({
               userId,
               channelId: args.channelId,

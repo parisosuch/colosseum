@@ -120,9 +120,7 @@ export function apiError(message: string, status: number): NextResponse {
 // the error is something else (a DB failure) for the caller's own 500.
 export function htmlSaveErrorResponse(e: unknown): NextResponse | null {
   if (!(e instanceof HtmlBlockSaveError)) return null;
-  const res = apiError(e.message, e.status);
-  if (e.retryAfterSec) res.headers.set("Retry-After", String(e.retryAfterSec));
-  return res;
+  return apiError(e.message, e.status);
 }
 
 // Resolve a channel's access mode from an API request body. Accepts the new

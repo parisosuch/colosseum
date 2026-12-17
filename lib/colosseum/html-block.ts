@@ -21,7 +21,6 @@ import {
   uploadHtmlColumn,
 } from "./column";
 import { compileHtmlBlockCss } from "./html-tailwind";
-import { createRateLimiter, type RateLimitConfig } from "./rate-limit";
 
 // These settings are read on every request; say what's wrong with one once per
 // process rather than once per block view.
@@ -215,41 +214,21 @@ async function afterHtmlSave(block: Column, html: string): Promise<HtmlBlockSave
 
 // The one save path for an HTML block's source. The add-block flow, the REST
 // API and MCP all create and replace a block's source through these two
-// functions, so the size cap, the permission checks, the block quota and the
-// rate limit hold however the source arrives. Steps that have to follow every
+// functions, so the size cap, the permission checks and the block quota hold
+// however the source arrives. Steps that have to follow every
 // save (compiling Tailwind, capturing a screenshot) hook in here as well.
 
 // Why a save was refused. `status` is the HTTP status the REST API answers
 // with, matching what the other block types return for the same failure:
 // 400 bad input, 403 no permission or over quota, 404 a block or channel the
-// caller can't see, 422 a source over the size cap, 429 too many saves.
+// caller can't see, 422 a source over the size cap.
 export class HtmlBlockSaveError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 422 | 429,
+    readonly status: 400 | 403 | 404 | 422,
     message: string,
-    readonly retryAfterSec?: number,
   ) {
     super(message);
     this.name = "HtmlBlockSaveError";
-  }
-}
-
-// Saves per person per window, across create and update and every way in.
-// Each save can write a megabyte, and the web app's server actions have no
-// other limiter, so this is the one that holds for all of them. Generous
-// enough for an agent revising a page, or an editor saving as someone types.
-export const HTML_BLOCK_SAVE_LIMIT: RateLimitConfig = { limit: 30, windowMs: 60_000 };
-
-const saves = createRateLimiter(() => HTML_BLOCK_SAVE_LIMIT);
-
-export function checkHtmlSaveRate(userId: string, now: number = Date.now()): void {
-  const result = saves.check(userId, now);
-  if (!result.ok) {
-    throw new HtmlBlockSaveError(
-      429,
-      "You're saving HTML blocks too quickly. Try again in a minute.",
-      result.retryAfterSec,
-    );
   }
 }
 
@@ -298,7 +277,6 @@ export async function createHtmlBlock(input: {
   title?: string;
 }): Promise<HtmlBlockSaved> {
   const html = checkSource(input.html);
-  checkHtmlSaveRate(input.userId);
 
   const channel = await getChannel(input.channelId);
   const viewer = channel ? await resolveChannelViewer(channel, input.userId) : null;
@@ -333,7 +311,6 @@ export async function updateHtmlBlock(input: {
   html: string;
 }): Promise<HtmlBlockSaved> {
   const html = checkSource(input.html);
-  checkHtmlSaveRate(input.userId);
 
   const existing = await getColumn(input.blockId, { html: false });
   const channel = existing ? await getChannel(existing.channel_id) : null;

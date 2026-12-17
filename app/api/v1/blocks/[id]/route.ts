@@ -108,7 +108,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   }
 
   try {
-    // The source first: it's the write that can be refused (size, rate), and
+    // The source first: it's the write that can be refused (size, permission), and
     // a refusal should leave the title and tags as they were.
     let tailwindError: string | null | undefined;
     if (html !== undefined) {

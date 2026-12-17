@@ -90,11 +90,9 @@ permanent failure, `{ "image_url", "title" }` once it lands.
 optional `title`, which defaults to the document's `<title>`; `update_block`
 replaces an html block's source with `html`. The rules are the REST API's (see
 "HTML blocks" in [api.md](api.md)): 1 MB of source, a CDN allowlist for
-scripts, styles, fonts and `fetch()`, Tailwind v4 classes compiled on save, and
-30 saves a minute per account. Both tool descriptions spell this out, naming
-the instance's own allowlist, so an agent writes a page that renders. MCP calls
-aren't otherwise rate limited, so this limit is the only one an html save
-meets there.
+scripts, styles, fonts and `fetch()`, and Tailwind v4 classes compiled on
+save. Both tool descriptions spell this out, naming
+the instance's own allowlist, so an agent writes a page that renders.
 
 `create_block` also takes `pdf` and `video`, each a URL the server fetches.
 There is no way to hand bytes to a tool: a tool call is JSON, and base64

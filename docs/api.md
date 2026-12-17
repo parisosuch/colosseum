@@ -470,9 +470,6 @@ work, while cookies, `localStorage` and calls back to Colosseum don't.
   (Babel standalone) won't run.
 - The source is capped at 1 MB of UTF-8. Over that is a `422`.
 - `title` defaults to the document's `<title>`.
-- Saves (create and source updates together) are limited to 30 a minute per
-  account, on top of the API's own limit. Over that is a `429` with
-  `Retry-After`.
 
 The block comes back with the source in `text`.
 

@@ -203,7 +203,7 @@ export function BlockMedia({
       image_url={imageURL}
       version={screenshotVersion}
       priority={priority}
-      alt={`Preview of ${column.title || "an HTML page"}`}
+      alt={`Preview of ${column.title || "an HTML block"}`}
       fallback={<HtmlBlockPlaceholder />}
     />
   ) : (
@@ -372,7 +372,7 @@ const ColumnComponent = memo(function ColumnComponent({
                 : column.type === "video"
                   ? "Video"
                   : column.type === "html"
-                    ? "HTML page"
+                    ? "HTML block"
                     : "Image");
     const title = column.title || urlTitle || "";
 

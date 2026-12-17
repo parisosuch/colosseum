@@ -2,6 +2,7 @@ import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 
 import { HtmlBlockFrame } from "@/components/html-block-frame";
+import { UserMadeBadge } from "@/components/user-made-badge";
 import { blockLabel } from "@/lib/colosseum/block-meta";
 import type { Column } from "@/lib/colosseum/column";
 import { htmlBlockSrc } from "@/lib/colosseum/html-block";
@@ -42,8 +43,10 @@ export default function HtmlArtifact({
           <ChevronLeft className="size-5" aria-hidden />
         </Link>
         <div className="flex min-w-0 flex-1 flex-col py-1.5">
-          <h1 className="truncate text-sm font-medium leading-5">{label}</h1>
-          <p className="truncate text-xs leading-4 text-muted-foreground">
+          {/* Wraps rather than truncates: the header is the only place on the
+              page the full title appears. */}
+          <h1 className="break-words text-sm font-medium leading-snug">{label}</h1>
+          <p className="truncate text-xs leading-snug text-muted-foreground">
             {column.created_by_handle ? (
               <>
                 By{" "}
@@ -62,15 +65,15 @@ export default function HtmlArtifact({
             )}
           </p>
         </div>
-        <span className="shrink-0 rounded-md border px-2 py-0.5 text-xs text-muted-foreground">
-          User-made
-        </span>
+        <UserMadeBadge />
       </header>
-      <HtmlBlockFrame
-        src={htmlBlockSrc(column.id)}
-        title={label}
-        className="min-h-0 w-full flex-1 bg-white"
-      />
+      <main className="flex min-h-0 flex-1">
+        <HtmlBlockFrame
+          src={htmlBlockSrc(column.id)}
+          title={label}
+          className="min-h-0 w-full flex-1 bg-white"
+        />
+      </main>
     </div>
   );
 }

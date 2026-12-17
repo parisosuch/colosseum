@@ -671,7 +671,7 @@ function BlockModalBody({
         ) : column.type === "html" ? (
           <HtmlBlockLive
             blockId={column.id}
-            title={column.title || "HTML page"}
+            title={column.title || "HTML block"}
             fullPageHref={artifactPath(share?.base ?? `/${handle}/${column.channel_id}`, column.id)}
           />
         ) : column.type === "channel" ? (
@@ -772,7 +772,8 @@ function BlockModalBody({
               itself as "No title". */}
           <DialogTitle className="sr-only">{column.title || "Untitled block"}</DialogTitle>
           <DialogDescription className="sr-only">
-            {column.description || `A ${column.type} block.`}
+            {column.description ||
+              (column.type === "html" ? "An HTML block." : `A ${column.type} block.`)}
           </DialogDescription>
           {canEdit ? (
             <div className="space-y-2">

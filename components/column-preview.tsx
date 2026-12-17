@@ -161,7 +161,7 @@ export default async function ColumnPreview({
         image_url={data?.image_url ?? null}
         version={data?.captured_at ?? null}
         priority={priority}
-        alt={`Preview of ${column.title || "an HTML page"}`}
+        alt={`Preview of ${column.title || "an HTML block"}`}
         fallback={<HtmlBlockPlaceholder />}
       />
     );

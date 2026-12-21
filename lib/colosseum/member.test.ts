@@ -87,7 +87,7 @@ test("adding an unknown handle throws", async () => {
     access: "private",
     owned_by: USERS.bob.ownerId,
   });
-  expect(addChannelMemberByHandle(ch.id, "nobody-here")).rejects.toThrow(
+  await expect(addChannelMemberByHandle(ch.id, "nobody-here")).rejects.toThrow(
     "No user with that handle.",
   );
 });

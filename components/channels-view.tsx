@@ -59,11 +59,14 @@ function CardPlaceholder() {
 // query are ephemeral, like the board's.
 export function ChannelsView({
   isOwner,
+  groupId,
   handle,
   gridCards,
   channels,
 }: {
   isOwner: boolean;
+  // Set on a group's page, so a channel created here defaults to the group.
+  groupId?: string;
   handle: string;
   gridCards: { id: number; node: ReactNode }[];
   channels: ChannelRow[];
@@ -161,7 +164,7 @@ export function ChannelsView({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        {isOwner ? <CreateChannelButton /> : null}
+        {isOwner ? <CreateChannelButton ownerId={groupId} /> : null}
         <div className="relative w-full sm:w-64">
           <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input

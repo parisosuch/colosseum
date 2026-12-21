@@ -14,7 +14,9 @@ import {
 } from "./ui/dialog";
 import CreateChannelForm from "./create-channel-form";
 
-export default function CreateChannelButton() {
+// `ownerId` preselects a group as the new channel's owner; pass it wherever the
+// button sits in a group's context.
+export default function CreateChannelButton({ ownerId }: { ownerId?: string } = {}) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -31,7 +33,7 @@ export default function CreateChannelButton() {
           <DialogDescription>Start stashing your web.</DialogDescription>
         </DialogHeader>
         {/* Navigates to the new channel on success, which unmounts this modal. */}
-        <CreateChannelForm />
+        <CreateChannelForm defaultOwnerId={ownerId} />
       </DialogContent>
     </Dialog>
   );

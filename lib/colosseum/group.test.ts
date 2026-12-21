@@ -171,9 +171,11 @@ test("leaving a group takes its channels away with it", async () => {
 test("a group always keeps exactly one owner", async () => {
   // Removing the owner is refused — no constraint can catch it, since a delete
   // leaves no row for one to fire on.
-  expect(removeGroupMember(GROUPS.studio.id, USERS.alice.id)).rejects.toThrow(/Transfer ownership/);
+  await expect(removeGroupMember(GROUPS.studio.id, USERS.alice.id)).rejects.toThrow(
+    /Transfer ownership/,
+  );
   // So is demoting them, and so is adding a second owner.
-  expect(setGroupRole(GROUPS.studio.id, USERS.alice.id, "admin")).rejects.toThrow(
+  await expect(setGroupRole(GROUPS.studio.id, USERS.alice.id, "admin")).rejects.toThrow(
     /Transfer ownership/,
   );
   expect(

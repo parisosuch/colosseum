@@ -566,3 +566,33 @@ html[data-canvas-vt="fade"]::view-transition-new(root) {
     --muted-foreground: 0 0% 80%;
   }
 }
+
+/* The chevron for the native Select. The platform arrow ignores the control's
+   height and padding (WebKit draws its own bezel, Chromium pins the arrow to
+   the border edge), so at h-8/h-9 with rounded corners it pokes past the box.
+   `appearance: none` drops it and this draws one inside the right padding
+   instead (the component reserves the room with pe-9). A data URI can't read currentColor, so each theme names its gray:
+   muted-foreground in light and dark. */
+@layer components {
+  .select-chevron {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 1rem 1rem;
+  }
+  .dark .select-chevron {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  /* background-position has no logical form; pe-9 already mirrors. */
+  [dir="rtl"] .select-chevron {
+    background-position: left 0.625rem center;
+  }
+  /* Forced colors drop background images, so hand the platform arrow back. */
+  @media (forced-colors: active) {
+    .select-chevron {
+      appearance: auto;
+      background-image: none;
+    }
+  }
+}

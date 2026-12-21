@@ -23,7 +23,7 @@ test("a group you manage resolves to the group", async () => {
 
 // The distinction that makes the middle role mean something at the API too.
 test("a group you're only a member of is refused", async () => {
-  expect(resolveCreateOwner(USERS.bob.id, GROUPS.studio.handle)).rejects.toThrow(
+  await expect(resolveCreateOwner(USERS.bob.id, GROUPS.studio.handle)).rejects.toThrow(
     /do not have permission/,
   );
   await setGroupRole(GROUPS.studio.id, USERS.bob.id, "admin");
@@ -35,10 +35,10 @@ test("a group you're only a member of is refused", async () => {
 });
 
 test("another person's handle is refused, and an unknown one says so", async () => {
-  expect(resolveCreateOwner(USERS.bob.id, USERS.alice.handle)).rejects.toThrow(
+  await expect(resolveCreateOwner(USERS.bob.id, USERS.alice.handle)).rejects.toThrow(
     /only create channels for yourself or a group/,
   );
-  expect(resolveCreateOwner(USERS.bob.id, "nobody-here")).rejects.toThrow(
+  await expect(resolveCreateOwner(USERS.bob.id, "nobody-here")).rejects.toThrow(
     /No owner with the handle/,
   );
 });

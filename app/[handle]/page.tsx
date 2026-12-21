@@ -168,12 +168,13 @@ export default async function OwnerPage({
                 ? `Looks like ${match ? "you have" : "they have"} no channels here yet.`
                 : `Looks like ${match ? "you" : "they"} have no channels.`}
             </h1>
-            {match ? <CreateChannelButton /> : null}
+            {match ? <CreateChannelButton ownerId={isGroup ? owner.id : undefined} /> : null}
           </div>
         </div>
       ) : channels ? (
         <ChannelsView
           isOwner={match}
+          groupId={isGroup ? owner.id : undefined}
           handle={handle}
           gridCards={channels.gridCards}
           channels={channels.rows}

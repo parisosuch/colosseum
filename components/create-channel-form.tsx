@@ -21,12 +21,16 @@ import AccessSelect from "./access-select";
 // opens it; the connect and quick-add pickers embed it and pass `onCreated` to
 // finish what the user was already doing instead. Anything `onCreated` throws
 // is shown inline, so the picker can report a failed follow-up write here.
+// `defaultOwnerId` preselects a group when the form is opened from that group's
+// page; it falls back to you if the group isn't one you can manage.
 export default function CreateChannelForm({
   submitLabel = "Create channel",
   onCreated,
+  defaultOwnerId,
 }: {
   submitLabel?: string;
   onCreated?: (channel: Channel) => void | Promise<void>;
+  defaultOwnerId?: string;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -34,7 +38,7 @@ export default function CreateChannelForm({
   // Which owner the channel belongs to: "" is you, otherwise a group id. Only
   // groups you can manage are offered — a plain member adds to a group's
   // channels but doesn't start new ones.
-  const [ownerId, setOwnerId] = useState("");
+  const [ownerId, setOwnerId] = useState(defaultOwnerId ?? "");
   const [groups, setGroups] = useState<(Group & { role: GroupRole })[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -50,7 +54,11 @@ export default function CreateChannelForm({
     let stale = false;
     listMyGroupsAction()
       .then((gs) => {
-        if (!stale) setGroups(gs.filter((g) => g.role !== "member"));
+        if (stale) return;
+        const managed = gs.filter((g) => g.role !== "member");
+        setGroups(managed);
+        // A preselected group you can't manage would only fail on submit.
+        if (defaultOwnerId && !managed.some((g) => g.id === defaultOwnerId)) setOwnerId("");
       })
       .catch(() => {
         // A failed lookup just means no group option; creating for yourself,
@@ -59,7 +67,7 @@ export default function CreateChannelForm({
     return () => {
       stale = true;
     };
-  }, []);
+  }, [defaultOwnerId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,25 +107,29 @@ export default function CreateChannelForm({
   return (
     <form onSubmit={handleSubmit}>
       <div className="flex flex-col gap-6">
-        <div className="grid gap-2">
-          <Label htmlFor={`${uid}-title`}>Title</Label>
-          <Input
-            id={`${uid}-title`}
-            type="text"
-            placeholder=""
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <Label htmlFor={`${uid}-description`}>Description</Label>
-          <Input
-            id={`${uid}-description`}
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor={`${uid}-title`}>Title</Label>
+            <Input
+              id={`${uid}-title`}
+              type="text"
+              placeholder=""
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor={`${uid}-description`}>Description</Label>
+            <Input
+              id={`${uid}-description`}
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
           {groups.length > 0 ? (
-            <>
+            <div className="grid gap-2">
               <Label htmlFor={`${uid}-owner`}>Belongs to</Label>
               <Select
                 id={`${uid}-owner`}
@@ -131,13 +143,14 @@ export default function CreateChannelForm({
                   </option>
                 ))}
               </Select>
-            </>
+            </div>
           ) : null}
-          <div className="mt-2">
-            <AccessSelect value={access} onChange={setAccess} idPrefix={`${uid}-access`} />
-          </div>
+          <AccessSelect value={access} onChange={setAccess} idPrefix={`${uid}-access`} />
         </div>
-        {error && <p className="text-sm text-destructive-text">{error}</p>}
+        {/* Mounted empty so the alert is announced when an error fills it. */}
+        <p role="alert" className={error ? "text-sm text-destructive-text" : "sr-only"}>
+          {error}
+        </p>
         <Button type="submit" className="w-full" disabled={isLoading}>
           {isLoading ? "Creating channel..." : submitLabel}
           <PlusIcon />

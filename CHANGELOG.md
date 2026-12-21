@@ -4,6 +4,18 @@ All notable changes to Colosseum are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.3] - 2026-12-21
+
+### Fixed
+
+- Creating a channel from a group's page, including the empty-state button for
+  its first channel, now preselects that group as the owner. The form always
+  started on "You", so a channel meant for the group landed on your profile
+  unless you changed it.
+- The owner, role, expiry and canvas dropdowns draw their chevron inside the
+  box. The browser's own arrow ignored the control's height and padding and
+  poked past the rounded border.
+
 ## [1.17.2] - 2026-12-17
 
 ### Fixed

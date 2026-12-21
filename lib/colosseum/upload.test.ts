@@ -58,7 +58,7 @@ test("a wrong offset is rejected with the real offset (resync), not appended", a
 
 test("appending past the declared size throws (never overflows the file)", async () => {
   const id = await createUpload(meta(3));
-  expect(appendUploadChunk(id, 0, Buffer.from("toolong"), meta(3))).rejects.toThrow();
+  await expect(appendUploadChunk(id, 0, Buffer.from("toolong"), meta(3))).rejects.toThrow();
   expect(await getUploadOffset(id)).toBe(0);
   await cleanupUpload(id);
 });

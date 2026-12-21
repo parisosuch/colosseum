@@ -40,7 +40,7 @@ test("ownerIdForUser and getOwnerByHandle return null rather than throwing", asy
 });
 
 test("requireOwnerId names the fix instead of reporting a missing row", async () => {
-  expect(requireOwnerId("99999999-9999-4999-8999-999999999999")).rejects.toThrow(
+  await expect(requireOwnerId("99999999-9999-4999-8999-999999999999")).rejects.toThrow(
     /Finish setting up your profile/,
   );
 });
@@ -95,7 +95,9 @@ test("a profile spans the owner row and the settings row, and reports both ids",
 // handle must leave neither behind, or the next attempt hits a half-made person.
 test("createUserProfile rolls both rows back when the handle is taken", async () => {
   const userId = USERS.bob.id;
-  expect(createUserProfile(userId, USERS.alice.handle)).rejects.toBeInstanceOf(HandleTakenError);
+  await expect(createUserProfile(userId, USERS.alice.handle)).rejects.toBeInstanceOf(
+    HandleTakenError,
+  );
   // Bob still has exactly the profile he started with — no second owner row, and
   // his own handle untouched.
   const profile = await getUserProfile(userId);
